@@ -12,7 +12,10 @@ from functools import partial
 import serial
 from serial.tools import list_ports
 
+from ..parser import SerialFormat
 from .base import Source
+
+MAX_LINE_BYTES = 4096
 
 
 def list_serial_ports() -> list[dict]:
@@ -25,10 +28,12 @@ def list_serial_ports() -> list[dict]:
 class SerialSource(Source):
     kind = "serial"
 
-    def __init__(self, on_raw, on_status, port: str, baud: int = 115200):
+    def __init__(self, on_raw, on_status, port: str, baud: int = 115200, *,
+                 serial_format: SerialFormat = "sensors"):
         super().__init__(on_raw, on_status)
         self.port = port
         self.baud = baud
+        self.serial_format = serial_format
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -47,6 +52,8 @@ class SerialSource(Source):
     def _reader(self) -> None:
         assert self._ser is not None and self._loop is not None
         buf = b""
+        discard_line = False
+        strict_lines = self.serial_format == "esp32-timestamp"
         try:
             while not self._stop.is_set():
                 # Ждём только первый байт; остаток читаем без ожидания наполнения.
@@ -59,9 +66,14 @@ class SerialSource(Source):
                 buf += chunk
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
-                    self._loop.call_soon_threadsafe(self._deliver, line + b"\n")
-                if len(buf) > 4096:  # устройство шлёт без перевода строки — отдаём как есть
-                    self._loop.call_soon_threadsafe(self._deliver, buf)
+                    if not strict_lines or (not discard_line and len(line) <= MAX_LINE_BYTES):
+                        self._loop.call_soon_threadsafe(self._deliver, line + b"\n")
+                    discard_line = False
+                if len(buf) > MAX_LINE_BYTES or discard_line:
+                    if strict_lines:
+                        discard_line = True  # не принимать хвост повреждённой строки до LF
+                    else:
+                        self._loop.call_soon_threadsafe(self._deliver, buf)
                     buf = b""
         except (serial.SerialException, OSError) as exc:
             if not self._stop.is_set():

@@ -60,6 +60,7 @@ class GestureSystem:
         self.exit_since = None
         self.history: list[tuple[float, list[float]]] = []
         self.last_sample = None
+        self.last_sample_id = None
         self.reason = reason
         self.distances: list[tuple[float, str]] = []
 
@@ -96,7 +97,8 @@ class GestureSystem:
         self.reset(reason)
 
     def update(self, values: list[float] | None, context: dict | None, now: float,
-               sample_time: float | None, reason: str = "Нет свежих откалиброванных данных") -> dict | None:
+               sample_time: float | None, reason: str = "Нет свежих откалиброванных данных", *,
+               sample_id: int | None = None) -> dict | None:
         th = self.thresholds
         if context != self.context:
             self.suspend("Изменились профиль, каналы или калибровка")
@@ -105,26 +107,31 @@ class GestureSystem:
                 or sample_time is None or now - sample_time > th.fresh_s):
             self.suspend(reason)
             return None
-        if self.last_sample is not None and sample_time <= self.last_sample:
+        # Допуск на фазу начала записи и неравномерную доставку, ограниченный двумя допустимыми паузами.
+        if self.training and now - self.training["started"] > th.train_s + 2 * th.max_gap_s + 1e-9:
+            self.suspend("Недостаточно данных: нужно не менее 20 свежих отсчётов")
+            return None
+        if self.last_sample is not None and (sample_time < self.last_sample or
+                (sample_time == self.last_sample and (sample_id is None or sample_id == self.last_sample_id))):
             return None                      # такты и вкладки не создают дополнительные отсчёты
         if self.last_sample is not None and sample_time - self.last_sample > th.max_gap_s:
             self.suspend("Разрыв потока данных")
         self.last_sample = sample_time
+        self.last_sample_id = sample_id
         if self.training:
             tr = self.training
             if context != tr["context"]:
                 self.suspend("Изменилась шкала нормализации")
+                return None
+            if sample_time <= tr["started"]:
                 return None
             tr["samples"].append(values[:])
             tr["times"].append(sample_time)
             if max(spread(tr["samples"]), default=0) > th.stable_range:
                 self.suspend("Обнаружено движение: повторите обучение неподвижной позы")
                 return None
-            if now - tr["started"] >= th.train_s:
-                if (len(tr["samples"]) < th.min_samples
-                        or tr["times"][-1] - tr["times"][0] < th.train_s - th.max_gap_s):
-                    self.suspend("Недостаточно данных за секунду: нужно не менее 20 отсчётов")
-                    return None
+            if (now - tr["started"] + 1e-9 >= th.train_s and len(tr["samples"]) >= th.min_samples
+                    and tr["times"][-1] - tr["times"][0] + 1e-9 >= th.train_s - th.max_gap_s):
                 cols = list(zip(*tr["samples"]))
                 reference = [statistics.median(c) for c in cols]
                 mad = [statistics.median(abs(x - m) for x in c) for c, m in zip(cols, reference)]

@@ -203,6 +203,7 @@
           <div class="row">
             <label for="serialPort">Порт</label><select id="serialPort"><option value="">Не выбран</option></select>
             <label for="serialBaud">Скорость, бод</label><select id="serialBaud"><option>9600</option><option selected>115200</option><option>230400</option><option>460800</option><option>921600</option></select>
+            <label for="serialFormat">Формат</label><select id="serialFormat"><option value="sensors">Только сенсоры</option><option value="esp32-timestamp">Время ESP32 + сенсоры</option></select>
             <button class="ghost" id="serialRefresh">Обновить</button>
             <button id="serialConnect">Подключить</button>
           </div>

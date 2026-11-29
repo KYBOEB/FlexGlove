@@ -140,7 +140,8 @@ def test_unknown_and_ambiguous_pose_do_not_fire():
 def test_training_rejects_bad_data(problem):
     rig = Rig(with_templates=False).run(A, .2)
     rig.system.begin("new", rig.t, rig.context)
-    rig.run(A, .2)
+    if problem != "few":
+        rig.run(A, .2)
     if problem == "motion":
         rig.run(B, .5)
     elif problem == "stale":
@@ -151,7 +152,7 @@ def test_training_rejects_bad_data(problem):
         rig.run(A, 1)
     elif problem == "few":
         # 10 Гц: паузы допустимы, но отсчётов меньше минимальных 20.
-        for _ in range(10):
+        for _ in range(13):
             rig.t += .1
             rig.system.update(A, rig.context, rig.t, rig.t)
     else:

@@ -5,6 +5,7 @@ import asyncio
 import logging
 import mimetypes
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +20,7 @@ from .dsp import presets as dsp_presets
 from .dsp.filters import FILTERS
 from .imu import mount_catalog
 from .engine import FINGERS, Engine
+from .parser import SerialFormat
 from .sources import BleSource, MockSource, ReplaySource, SerialSource, Source, list_serial_ports, scan_ble
 from .storage import Storage
 
@@ -55,6 +57,7 @@ class ConnectRequest(BaseModel):
     name: str | None = None
     port: str | None = None
     baud: int = 115200
+    serial_format: SerialFormat = "sensors"
     text: str | None = Field(default=None, max_length=50_000_000)   # содержимое CSV для replay
     recording: str | None = None                                     # или имя файла из data/recordings
     loop: bool = True
@@ -129,7 +132,8 @@ class AppState:
             elif req.kind == "serial":
                 if not req.port:
                     raise HTTPException(400, "Не указан порт")
-                src = SerialSource(on_raw, on_status, req.port, req.baud)
+                src = SerialSource(partial(on_raw, serial_format=req.serial_format), on_status,
+                                   req.port, req.baud, serial_format=req.serial_format)
             elif req.kind == "replay":
                 text, name = req.text, req.name or "запись"
                 if req.recording:
@@ -158,6 +162,8 @@ class AppState:
                 self.engine.on_source_status(kind=None, name=None, connected=False, message=f"Ошибка подключения: {exc}")
                 raise HTTPException(502, f"Не удалось подключиться: {exc}") from exc
             self.source = src
+            if req.kind == "serial":
+                self.engine.set_serial_format(req.serial_format)
 
 
 def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
@@ -335,7 +341,10 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
     # ---------- запись ----------
     @app.post("/api/recording/start")
     async def rec_start():
-        return {"file": engine.start_recording()}
+        try:
+            return {"file": engine.start_recording()}
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/recording/stop")
     async def rec_stop():

@@ -30,6 +30,8 @@ from __future__ import annotations
 import re
 import struct
 from dataclasses import dataclass, field
+from math import isfinite
+from typing import Literal
 
 MAX_CHANNELS = 8
 IMU_FIELDS = ("ax", "ay", "az", "gx", "gy", "gz")   # мг, мг, мг, 0,1 °/с × 3 (docs/protocol.md, v0.3)
@@ -39,6 +41,10 @@ _TAG_RE = re.compile(r"([A-Za-zА-Яа-я_]*)\s*(\d{1,2})\s*[:=]\s*(" + _NUM + r
 _SPLIT_RE = re.compile(r"[;,\s|\t]+")
 _BITS_RE = re.compile(r"[01]{1,%d}" % MAX_CHANNELS)
 _NUM_RE = re.compile(_NUM)
+SerialFormat = Literal["sensors", "esp32-timestamp"]
+_ESP32_NUMBER = rb"-?[0-9]+(?:\.[0-9]+)?"
+_ESP32_LINE_RE = re.compile(rb"([0-9]{1,10});(" + _ESP32_NUMBER +
+                            rb"(?:;" + _ESP32_NUMBER + rb"){0,5})(?:\r?\n)?")
 
 
 @dataclass(frozen=True)
@@ -157,8 +163,28 @@ def _parse_v03(body: str) -> Frame | None:
     return Frame(kind="values", values=tuple(flex), imu=tuple(imu), fmt="text-values+imu")
 
 
-def parse_message(data: bytes | bytearray | str, prefer_values: bool = False) -> list[Frame]:
+def _parse_esp32_line(data: bytes | bytearray | str) -> Frame | None:
+    if isinstance(data, str):
+        try:
+            data = data.encode("ascii")
+        except UnicodeEncodeError:
+            return None
+    match = _ESP32_LINE_RE.fullmatch(data)
+    if match is None:
+        return None
+    t_ms = int(match[1])
+    values = tuple(float(value) for value in match[2].split(b";"))
+    if t_ms >= 2**32 or len(values) not in (1, 6) or not all(map(isfinite, values)):
+        return None
+    return Frame(kind="values", values=values, t_ms=t_ms, fmt="esp32-timestamp")
+
+
+def parse_message(data: bytes | bytearray | str, prefer_values: bool = False, *,
+                  serial_format: SerialFormat = "sensors") -> list[Frame]:
     """Разбирает одно сообщение (уведомление BLE или строку порта) в список кадров."""
+    if serial_format == "esp32-timestamp":
+        frame = _parse_esp32_line(data)
+        return [frame] if frame is not None else []
     if isinstance(data, str):
         text = data
     else:

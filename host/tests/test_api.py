@@ -1,5 +1,7 @@
 import time
 
+import serial
+
 from fastapi.testclient import TestClient
 
 from flexglove.app import create_app
@@ -39,6 +41,47 @@ def test_demo_flow(tmp_path):
         assert st["controller"]["state"] == "active" and st["controller"]["command"] <= 0.9 + 1e-6
         with c.websocket_connect("/ws") as ws:
             assert "controller" in ws.receive_json()
+
+
+def test_serial_format_api_and_persistence(tmp_path, monkeypatch):
+    ports = []
+
+    def open_port(port, baud, timeout):
+        transport = serial.serial_for_url("loop://", baudrate=baud, timeout=timeout)
+        ports.append(transport)
+        return transport
+
+    monkeypatch.setattr("flexglove.sources.serial_src.serial.Serial", open_port)
+    db = tmp_path / "serial.db"
+    params = {"kind": "serial", "port": "COM42"}
+    with TestClient(create_app(db)) as c:
+        assert c.get("/api/state").json()["serial_format"] == "sensors"
+        assert c.post("/api/connect", json={**params, "serial_format": "guess"}).status_code == 422
+        assert c.post("/api/connect", json={**params, "serial_format": "esp32-timestamp"}).status_code == 200
+        assert c.post("/api/recording/start").status_code == 409
+        ports[-1].write(b"200000;213\r\n")
+        st = wait(c, lambda s: s["n_channels"] == 1)
+        assert st["channels"][0]["raw"] == 213 and st["stats"]["device_time_ms"] == 200000
+        with c.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["serial_format"] == "esp32-timestamp"
+        assert c.post("/api/recording/start").status_code == 200
+        ports[-1].write(b"200050;215\r\n")
+        assert wait(c, lambda s: s["recording"]["rows"] == 1)["recording"]["rows"] == 1
+        name = c.post("/api/recording/stop").json()["file"]
+        header, row = c.get(f"/api/recordings/{name}").text.lstrip("\ufeff").splitlines()
+        assert header == "Time (s);S1 (ADC)" and row.split(";")[1:] == ["215"]
+        assert abs(float(row.split(";")[0].replace(",", "."))) < 3
+        assert c.post("/api/connect", json={"kind": "replay", "recording": name}).status_code == 200
+        st = wait(c, lambda s: s["n_channels"] == 1)
+        assert st["channels"][0]["raw"] == 215 and st["stats"]["device_time_ms"] is None
+
+    with TestClient(create_app(db)) as c:
+        assert c.get("/api/state").json()["serial_format"] == "esp32-timestamp"
+        assert c.post("/api/connect", json=params).status_code == 200
+        ports[-1].write(b"200000;213\r\n")
+        st = wait(c, lambda s: s["n_channels"] == 2)
+        assert [ch["raw"] for ch in st["channels"]] == [200000, 213]
+        assert st["stats"]["device_time_ms"] is None
 
 
 def test_replay_and_recording(tmp_path):

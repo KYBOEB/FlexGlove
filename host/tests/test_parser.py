@@ -5,6 +5,29 @@ import pytest
 from flexglove.parser import parse_message
 
 
+@pytest.mark.parametrize("line, timestamp, values", [
+    (b"0;1\r\n", 0, (1,)),
+    (b"50;0;2;3;4;5;6\n", 50, (0, 2, 3, 4, 5, 6)),
+    ("4294967295;213.5", 4294967295, (213.5,)),
+])
+def test_esp32_timestamp_is_separate_from_sensor_values(line, timestamp, values):
+    frame, = parse_message(line, serial_format="esp32-timestamp")
+    assert (frame.t_ms, frame.values, frame.n, frame.imu) == (timestamp, values, len(values), None)
+    legacy, = parse_message(line, prefer_values=True)
+    assert legacy.t_ms is None and legacy.values == (timestamp, *values)
+
+
+@pytest.mark.parametrize("line", [
+    b"50\r\n", b"50;1;2\n", b"50;1;2;3;4;5\n", b"50;1;2;3;4;5;6;7\n",
+    b"50;1;;3;4;5;6\n", b"50;1;2;3;4;5;\n", b"50;1;\n", b";1\n",
+    b"-1;213\n", b"0.1;213\n", b"4294967296;213\n", b"50;nan\n",
+    b"50;" + b"9" * 400 + b"\n", b"50;1\xff\n", b"50;1 2\n",
+    b"50;1\r60;2\n", b"50;1\n60;2\n", b"50;1|1;2;3;4;5;6\n",
+])
+def test_esp32_damaged_line_has_no_fallback(line):
+    assert parse_message(line, serial_format="esp32-timestamp") == []
+
+
 # ---------- значения АЦП (основной формат) ----------
 @pytest.mark.parametrize("msg, values", [
     (b"213", (213,)), (b"213\r\n", (213,)), (b"213.0", (213,)),
