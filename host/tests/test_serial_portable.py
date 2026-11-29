@@ -8,10 +8,10 @@ from flexglove.sources import SerialSource
 from serial_helpers import Clock, InlineLoop, ScheduledSerial
 
 
-def run_reader(arrivals):
+def run_reader(arrivals, *, serial_format="sensors"):
     clock = Clock()
     got = []
-    src = SerialSource(lambda data: got.append((clock(), data)), lambda **kw: None, "test")
+    src = SerialSource(lambda data: got.append((clock(), data)), lambda **kw: None, "test", serial_format=serial_format)
     transport = ScheduledSerial(clock, arrivals, src._stop.set)
     src._ser, src._loop = transport, InlineLoop()
     src._reader()
@@ -38,6 +38,25 @@ def test_buffer_is_bounded_and_recovers():
     assert b"".join(data for _, data in got) == b"x" * 10000 + b"\n213;228\n"
     assert max(len(data) for _, data in got) <= 4096 + 256
     assert got[-1][1] == b"213;228\n"
+
+
+def test_esp32_delivers_byte_fragments_and_batches_without_waiting_for_read_timeout():
+    first = b"50;213\r\n"
+    arrivals = [(100.001 + i * .001, bytes([byte])) for i, byte in enumerate(first)]
+    arrivals.append((100.05, b"100;215\n150;217\r\n200;21"))
+    got, _ = run_reader(arrivals, serial_format="esp32-timestamp")
+    assert [data for _, data in got] == [first, b"100;215\n", b"150;217\r\n"]
+    assert [t for t, _ in got] == pytest.approx([arrivals[-2][0], 100.05, 100.05])
+
+
+def test_esp32_drops_overlong_line_through_lf_then_recovers():
+    got, transport = run_reader([
+        (100.02, b"x" * 10000),
+        (100.04, b"50;213\n100;215\r\n"),
+        (100.06, b"x" * 4096 + b"!\n150;217\n"),
+    ], serial_format="esp32-timestamp")
+    assert [data for _, data in got] == [b"100;215\r\n", b"150;217\n"]
+    assert max(transport.reads) <= 256
 
 
 def test_no_data_blocks_for_timeout():

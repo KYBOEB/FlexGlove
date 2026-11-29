@@ -22,7 +22,7 @@ from .gestures import GestureSystem
 from .calib_wizard import CalibrationWizard
 from .dsp.recognizers import CommandRecognizer, Role, armed_bindings, normalize_roles
 from .control import LINK_TIMEOUT_S, GripController
-from .parser import IMU_FIELDS, Frame, describe_raw, parse_message
+from .parser import IMU_FIELDS, Frame, SerialFormat, describe_raw, parse_message
 from .dsp import presets
 from .dsp.segmentation import HandSegmenter
 from .imu import DEFAULT_MOUNT, MOUNT_PRESETS, ImuTracker
@@ -53,6 +53,9 @@ class Engine:
         if len(self.finger_map) < 5:  # настройки этапа 0 хранили 2 пальца
             self.finger_map = (self.finger_map + [f for f in DEFAULT_FINGER_MAP if f not in self.finger_map])[:5]
         self.debounce_ms: int = storage.get("debounce_ms", DEFAULT_DEBOUNCE_MS)
+        self.serial_format: SerialFormat = (
+            "esp32-timestamp" if storage.get("serial_format") == "esp32-timestamp" else "sensors"
+        )
         self.recorder = Recorder((data_dir or Path("data")) / "recordings")
 
         self.mode = "none"                 # none | values | bits
@@ -91,6 +94,7 @@ class Engine:
         self.last_raw = ""
         self.last_format = ""
         self.last_data_time = 0.0
+        self.last_device_time_ms: int | None = None
         self.imu: tuple[float, ...] | None = None   # последний отсчёт MPU6050 (протокол v0.3)
         self.imu_time = 0.0
         self.imu_total = 0
@@ -113,7 +117,8 @@ class Engine:
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
     # ================= вход =================
-    def on_raw(self, data: bytes | bytearray | str, tag: int | None = None) -> None:
+    def on_raw(self, data: bytes | bytearray | str, tag: int | None = None, *,
+               serial_format: SerialFormat = "sensors") -> None:
         """Вызывается источником на каждое сообщение. tag — номер канала, если источник
         знает его сам (например, у каждого сенсора своя BLE-характеристика)."""
         now = self.clock()
@@ -124,14 +129,36 @@ class Engine:
         head = (data if isinstance(data, str) else bytes(data)[:64].decode("utf-8", "ignore")).lstrip()[:1]
         if head == "#":  # отладочный вывод прошивки
             return
-        frames = parse_message(data, prefer_values=self.prefer_values)
+        frames = parse_message(data, prefer_values=self.prefer_values, serial_format=serial_format)
         if not frames:
             self.unparsed_total += 1
             return
+        timed_serial = serial_format == "esp32-timestamp"
         for frame in frames:
+            if timed_serial and not self._accept_esp32_frame(frame):
+                self.unparsed_total += 1
+                continue
             if tag is not None and frame.kind == "values" and frame.n == 1:
                 frame = Frame(kind="tagged", tags={tag: frame.values[0]}, fmt=frame.fmt + "+char")  # type: ignore[index]
             self._on_frame(frame, now)
+            if timed_serial:
+                # Обрабатываем все отсчёты пачки, даже если они пришли между двумя тактами Engine.
+                self._tick_gestures(now)
+
+    def _accept_esp32_frame(self, frame: Frame) -> bool:
+        assert frame.t_ms is not None
+        previous = self.last_device_time_ms
+        if previous is not None:
+            # В шестиканальном потоке строка timestamp;S1 может быть обрезанным кадром.
+            if frame.n != len(self.channels) or frame.t_ms == previous:
+                return False
+            if frame.t_ms < previous:
+                self._suspend_gestures("Счётчик ESP32 сбросился: сначала выйдите из текущей позы")
+                self._set_mode("none")
+                self.capture = None
+                self.wizard.reset()
+        self.last_device_time_ms = frame.t_ms
+        return True
 
     def _on_frame(self, frame: Frame, now: float) -> None:
         self.last_format = frame.fmt
@@ -218,6 +245,12 @@ class Engine:
             self.bits = bits
             self.combo_since = now
 
+    def _suspend_gestures(self, reason: str) -> None:
+        self.audio.stop()
+        self.gestures.suspend(reason)
+        self._gesture_context = None
+        self._gesture_input_ok = False
+
     def on_source_status(self, **info: Any) -> None:
         was = self.source_info.get("connected")
         previous_kind = self.source_info.get("kind")
@@ -225,10 +258,7 @@ class Engine:
         if self.source_info.get("connected") and not was:
             self.connected_since = self.clock()
         if not self.source_info.get("connected") or previous_kind != self.source_info.get("kind") or not was:
-            self.audio.stop()
-            self.gestures.suspend("Источник отключён или переподключён: сначала выйдите из текущей позы")
-            self._gesture_context = None
-            self._gesture_input_ok = False
+            self._suspend_gestures("Источник отключён или переподключён: сначала выйдите из текущей позы")
             self._set_mode("none")
             self.capture = None
             self.wizard.reset()
@@ -241,6 +271,7 @@ class Engine:
             self._msg_times.clear()
             self.msg_total = self.unparsed_total = self.imu_total = 0
             self.last_data_time = self.imu_time = 0.0
+            self.last_device_time_ms = None
             self.last_raw = self.last_format = ""
             self.grip = 0.0
             self.controller.set_link(False)
@@ -309,11 +340,14 @@ class Engine:
 
     def _tick_gestures(self, now: float) -> None:
         values, context, sample_time, reason = self.gesture_input(now)
-        if context != self._gesture_context or (values is None and self._gesture_input_ok):
+        last_sample = self.gestures.last_sample
+        serial_gap = (self.last_device_time_ms is not None and sample_time is not None and last_sample is not None
+                      and sample_time - last_sample > self.gestures.thresholds.max_gap_s)
+        if context != self._gesture_context or (values is None and self._gesture_input_ok) or serial_gap:
             self.audio.stop()
         self._gesture_context = context
         self._gesture_input_ok = values is not None
-        ev = self.gestures.update(values, context, now, sample_time, reason)
+        ev = self.gestures.update(values, context, now, sample_time, reason, sample_id=self.last_device_time_ms)
         if ev:
             gesture = next(t for t in self.gestures.templates if t["id"] == ev["gesture_id"])
             self._event("gesture_recognized", f"Распознан жест «{gesture['name']}» (событие {ev['sequence']})", "gesture")
@@ -465,6 +499,8 @@ class Engine:
 
     # ================= запись =================
     def start_recording(self) -> str:
+        if self.source_info.get("kind") == "serial" and self.serial_format == "esp32-timestamp" and not self.channels:
+            raise RuntimeError("Дождитесь первого отсчёта ESP32, чтобы определить колонки CSV")
         path = self.recorder.start(len(self.channels) or 5, imu=self._imu_live(self.clock()))
         self._event("record", f"Запись начата: {path.name}", source="manual")
         return path.name
@@ -477,6 +513,11 @@ class Engine:
         return path.name if path else None
 
     # ================= настройки =================
+    def set_serial_format(self, serial_format: SerialFormat) -> None:
+        self.storage.put("serial_format", serial_format)
+        self.serial_format = serial_format
+        self._dirty = True
+
     def set_binding(self, combo: str, action_id: str | None) -> None:
         self.storage.set_binding(combo, action_id)
         self._dirty = True
@@ -557,12 +598,15 @@ class Engine:
             return []
         out = []
         rate = self.rate(now)
+        esp32_serial = self.source_info.get("kind") == "serial" and self.serial_format == "esp32-timestamp"
+        expected = 20 if esp32_serial else 50
+        transport = "Bluetooth Classic" if esp32_serial else "BLE"
         if self.msg_total == 0 or now - self.last_data_time > 1.0:
             out.append("Данные не приходят больше 1 с. Проверьте питание перчатки; если поток идёт только при движении "
-                       "пальцев — прошивка шлёт значения лишь при изменении, нужна непрерывная отправка 50 Гц.")
+                       f"пальцев — прошивка шлёт значения лишь при изменении, нужна непрерывная отправка {expected} Гц.")
         elif rate < MIN_RATE_HZ:
             out.append(f"Частота потока {rate:g} сообщ./с — меньше {MIN_RATE_HZ:g}. Захват будет двигаться рывками. "
-                       "Ожидается 50 Гц непрерывно; возможно, прошивка шлёт только изменения или мешают помехи BLE.")
+                       f"Ожидается {expected} Гц непрерывно; возможно, прошивка шлёт только изменения или мешают помехи {transport}.")
         if self.mode == "values":
             for i, ch in enumerate(self.channels):
                 if ch.stale(now) and ch.count:
@@ -601,6 +645,7 @@ class Engine:
                 "legacy_commands_enabled": False},
             "audio": self.audio.snapshot(),
             "source": self.source_info,
+            "serial_format": self.serial_format,
             "mode": self.mode,
             "n_channels": n,
             "channels": channels,
@@ -636,7 +681,7 @@ class Engine:
                           "rows": self.recorder.rows},
             "events": list(self.events)[:20],
             "stats": {"rate": self.rate(), "total": self.msg_total, "unparsed": self.unparsed_total,
-                      "last_raw": self.last_raw, "format": self.last_format},
+                      "last_raw": self.last_raw, "format": self.last_format, "device_time_ms": self.last_device_time_ms},
             "warnings": self.warnings(now),
             "imu": ({**dict(zip(IMU_FIELDS, self.imu)), "stale": not self._imu_live(now), "total": self.imu_total}
                     if self.imu is not None else None),

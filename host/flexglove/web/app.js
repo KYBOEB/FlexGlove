@@ -103,6 +103,8 @@
     }
   }, 500);
 
+  let savedSerialFormat = null;
+
   // ---------------- отрисовка ----------------
   function render() {
     const src = S.source || {}, connected = wsLive && !!src.connected, n = S.n_channels, map = S.finger_map;
@@ -154,7 +156,12 @@
     $("#disconnectBtn").disabled = !src.kind;
     $("#dbgRate").textContent = S.stats.rate;
     $("#dbgTotal").textContent = `${S.stats.total} / ${S.stats.unparsed}`;
-    $("#dbgFormat").textContent = `${S.mode} · ${S.stats.format || "—"}`;
+    const deviceTime = S.stats.device_time_ms;
+    $("#dbgFormat").textContent = `${S.mode} · ${S.stats.format || "—"}` +
+      (deviceTime == null ? "" : ` · ESP32 ${deviceTime} мс`);
+    if (S.serial_format && S.serial_format !== savedSerialFormat) {
+      savedSerialFormat = $("#serialFormat").value = S.serial_format;
+    }
     $("#dbgRaw").textContent = S.stats.last_raw || "—";
     $("#dbgN").textContent = n;
     $("#dbgCombo").textContent = S.combo || "—";
@@ -290,7 +297,8 @@
     const key = shown + "|" + map.join() + "|" + JSON.stringify(roles);
     if (key === mapKey) return;
     mapKey = key;
-    const opts = (sel) => META.fingers.map((f) => `<option value="${f}" ${f === sel ? "selected" : ""}>${fname(f)}</option>`).join("");
+    const opts = (sel) => (sel ? "" : '<option value="" selected disabled>Не назначен</option>') +
+      META.fingers.map((f) => `<option value="${f}" ${f === sel ? "selected" : ""}>${fname(f)}</option>`).join("");
     $("#fingerMap").innerHTML = Array.from({ length: shown }, (_, i) =>
       `<div class="fm-row"><label for="finger-${i}"><span class="swatch" style="background:${CHANNEL_COLORS[i]}"></span>Канал S${i + 1}</label>
         <select id="finger-${i}" data-ch="${i}">${opts(map[i])}</select></div>`).join("");
@@ -317,7 +325,7 @@
     const reasons = [];
     if (t.context.channels.length !== S.n_channels) reasons.push("число каналов");
     else {
-      if (t.context.channels.some((c, i) => c.finger !== S.finger_map[i])) reasons.push("соответствие пальцам");
+      if (t.context.channels.some((c, i) => c.finger !== (S.finger_map[i] ?? null))) reasons.push("соответствие пальцам");
       if (t.context.channels.some((c, i) => c.calibration.open !== S.channels[i].cal.open || c.calibration.fist !== S.channels[i].cal.fist)) reasons.push("калибровка");
     }
     if (t.context.hand !== S.hand) reasons.push("рука");
@@ -726,7 +734,12 @@
   $("#serialConnect").addEventListener("click", async () => {
     const port = $("#serialPort").value;
     if (!port) return toast("Выберите порт", true);
-    try { await api("/api/connect", { method: "POST", body: { kind: "serial", port, baud: +$("#serialBaud").value } }); chart.clear(); toast("Порт открыт"); }
+    const serial_format = $("#serialFormat").value;
+    try {
+      await api("/api/connect", { method: "POST", body: { kind: "serial", port, baud: +$("#serialBaud").value, serial_format } });
+      chart.clear();
+      toast("Порт открыт");
+    }
     catch (err) { toast(err.message, true); }
   });
 

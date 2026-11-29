@@ -26,18 +26,21 @@ class AudioStub:
 
 
 class Rig:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, *, serial_format="sensors", n_channels=2):
         self.clock = Clock()
         self.storage = Storage(tmp_path / "serial-test.db")
-        self.storage.put("calibration", {"open": [200, 300], "fist": [1200, 1300]})
+        opens = [200 + 100 * i for i in range(n_channels)]
+        self.storage.put("calibration", {"open": opens, "fist": [v + 1000 for v in opens]})
+        self.serial_format = serial_format
+        self.device_ms = 543210
         self.audio = AudioStub()
         self.engine = Engine(self.storage, tmp_path, clock=self.clock, audio=self.audio)
         self.engine.on_source_status(kind="serial", connected=True)
-        self.source = SerialSource(self.on_raw, self.engine.on_source_status, "test")
+        self.source = SerialSource(self.on_raw, self.engine.on_source_status, "test", serial_format=serial_format)
         self.source._loop = InlineLoop()
 
     def on_raw(self, data):
-        self.engine.on_raw(data)
+        self.engine.on_raw(data, serial_format=self.serial_format)
         self.engine.tick(self.clock())
         self.remaining -= 1
         if self.remaining == 0:
@@ -47,7 +50,20 @@ class Rig:
         start = self.clock()
         line = (";".join(map(str, values)) + "\n").encode()
         arrivals = [(round(start + i * .02, 8), line) for i in range(1, round(seconds / .02) + 1)]
-        self.remaining = len(arrivals)
+        self.deliver(arrivals)
+
+    def esp32_pose(self, values, count, *, start=None, delays=None):
+        start = self.clock() if start is None else start
+        arrivals = []
+        for i in range(1, count + 1):
+            self.device_ms += 50
+            line = ";".join(map(str, [self.device_ms, *values])) + "\r\n"
+            arrival = round(start + i * .05 + (delays or {}).get(i, 0), 8)
+            arrivals.append((arrival, line.encode()))
+        self.deliver(arrivals)
+
+    def deliver(self, arrivals):
+        self.remaining = sum(data.count(b"\n") for _, data in arrivals)
         self.source._stop.clear()
         self.source._ser = ScheduledSerial(self.clock, arrivals, self.source._stop.set)
         self.source._reader()
@@ -95,6 +111,101 @@ def test_serial_training_hold_gap_recovery_and_rearm(tmp_path, gap, tick_during_
         rig.pose([1000, 400], 1.7)
         assert rig.engine.gestures.sequence == 2
         assert len(rig.audio.jobs) == 2
+    finally:
+        rig.storage.close()
+
+
+@pytest.mark.parametrize("n_channels, phase", [(1, .001), (6, .024), (6, .049)])
+def test_esp32_trains_at_20_hz_with_phase_jitter_and_batch(tmp_path, n_channels, phase):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=n_channels)
+    pose = [1000 + 100 * i for i in range(n_channels)]
+    try:
+        rig.esp32_pose(pose, 16)
+        start = rig.clock()
+        rig.clock.now += phase
+        rig.engine.train_gesture("Тестовая поза на 20 Гц")
+        rig.engine.tick(rig.clock())  # отсчёт до запроса не считается
+        rig.esp32_pose(pose, 19, start=start, delays={2: .024, 5: .017, 6: .052, 7: .002, 19: .055})
+        assert len(rig.engine.gestures.training["samples"]) == 19
+        if phase == .001:
+            assert rig.clock() - rig.engine.gestures.training["started"] > 1.0
+        rig.esp32_pose(pose, 1, start=start + 19 * .05, delays={1: .06})
+        gesture, = rig.storage.gestures()
+        assert gesture["samples"] == 20 and gesture["duration_s"] >= .88
+        assert gesture["reference"] == pytest.approx([.8] * n_channels)
+        assert [ch.raw for ch in rig.engine.channels] == pose
+        assert [ch.cal.open for ch in rig.engine.channels] == [200 + 100 * i for i in range(n_channels)]
+        assert len(gesture["context"]["channels"]) == n_channels
+        if n_channels == 6:
+            assert gesture["context"]["channels"][5]["finger"] is None
+    finally:
+        rig.storage.close()
+
+
+def test_esp32_incomplete_and_duplicate_frames_cannot_change_layout_or_refresh_it(tmp_path):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=6)
+    try:
+        pose = [1000, 650, 550, 850, 1100, 1700]
+        rig.esp32_pose(pose, 1)
+        last_data_time = rig.engine.last_data_time
+        last_device_time_ms = rig.device_ms
+        rig.deliver([(rig.clock() + .05, (
+            f"{rig.device_ms - 100};3\r\n{rig.device_ms + 50};1;2;;4;5;6\n"
+            f"{rig.device_ms};9;8;7;6;5;4\n{rig.device_ms + 50};1;2;3;4;5;\n"
+        ).encode())])
+        assert [ch.raw for ch in rig.engine.channels] == pose
+        assert [ch.count for ch in rig.engine.channels] == [1] * 6
+        assert rig.engine.last_data_time == last_data_time
+        assert rig.engine.last_device_time_ms == last_device_time_ms
+        assert rig.engine.unparsed_total == 4
+        assert rig.engine.gestures.sequence == 0 and rig.audio.jobs == []
+        rig.esp32_pose(pose, 1)
+        assert [ch.count for ch in rig.engine.channels] == [2] * 6
+    finally:
+        rig.storage.close()
+
+
+@pytest.mark.parametrize("interruption", ["clock-reset", "reconnect", "delivery-gap"])
+def test_esp32_hold_and_recovery_without_automatic_audio(tmp_path, interruption):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=1)
+    bent, neutral = [1000], [300]
+    try:
+        rig.esp32_pose(bent, 16)
+        rig.engine.train_gesture("Сгиб")
+        rig.esp32_pose(bent, 21)
+        gesture_id = rig.engine.gestures.training_result["id"]
+        rig.engine.edit_gesture(gesture_id, audio="stub.mp3", assign_audio=True)
+        rig.esp32_pose(bent, 30)
+        assert not rig.audio.jobs
+        rig.esp32_pose(neutral, 20)
+        rig.device_ms += 60000   # скачок вперёд не сокращает удержание на ПК
+        rig.esp32_pose(bent, 12)
+        assert not rig.audio.jobs
+        hold_started = rig.engine.gestures.since[1]
+        rig.esp32_pose(bent, 20)
+        assert rig.engine.gestures.last_event["at"] - hold_started == pytest.approx(.7)
+        assert rig.audio.jobs == [(gesture_id, "stub.mp3")]
+        rig.esp32_pose(bent, 30)
+        assert rig.engine.gestures.sequence == 1
+
+        rig.esp32_pose(neutral, 20)
+        rig.esp32_pose(bent, 12)
+        assert rig.engine.gestures.since is not None
+        if interruption == "clock-reset":
+            rig.device_ms = 0
+        elif interruption == "reconnect":
+            rig.engine.on_source_status(kind=None, connected=False)
+            assert rig.engine.last_device_time_ms is None
+            rig.engine.on_source_status(kind="serial", connected=True)
+        else:
+            rig.clock.now += .18
+        rig.esp32_pose(bent, 35)
+        assert rig.engine.gestures.gated and not rig.audio.pending
+        assert rig.audio.jobs == [(gesture_id, "stub.mp3")]
+
+        rig.esp32_pose(neutral, 20)
+        rig.esp32_pose(bent, 35)
+        assert rig.engine.gestures.sequence == 2 and len(rig.audio.jobs) == 2
     finally:
         rig.storage.close()
 
