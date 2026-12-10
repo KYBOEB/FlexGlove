@@ -396,7 +396,8 @@ class Engine:
             self._event("audio_queue", f"Аудио: {result['status']} {result['message']}", "system")
         self._dirty = True
 
-    def train_gesture(self, name: str, template_id: str | None = None, effect: str | None = None) -> None:
+    def train_gesture(self, name: str, template_id: str | None = None, effect: str | None = None,
+                      attempt_id: str | None = None) -> None:
         if effect is not None and effect not in EFFECTS:
             raise ValueError("Неизвестный эффект")
         now = self.clock()
@@ -405,7 +406,7 @@ class Engine:
             raise ValueError(reason)
         self.audio.stop()
         self.gestures.context = context
-        self.gestures.begin(name, now, context, template_id)
+        self.gestures.begin(name, now, context, template_id, attempt_id)
         self.gestures.training["effect"] = effect
 
     def edit_gesture(self, gesture_id: str, *, name: str | None = None, audio: str | None = None,
@@ -635,42 +636,63 @@ class Engine:
                      channel_roles: list[dict] | None = None, imu_mount: str | None = None,
                      hand: str | None = None, joint_map: list | None = None,
                      pose_version: str | None = None, effects_enabled: bool | None = None) -> None:
-        # Все назначения проверяются до записи любых настроек (включая прямой вызов API).
+        # Подготовка всех полей без изменения ядра, IMU или БД.
         if joint_map is not None:
             joint_map = validate_joint_map(joint_map)
         if pose_version is not None and pose_version not in (JOINT_VERSION, LEGACY_VERSION):
             raise ValueError("Неизвестная версия представления")
         if finger_map is not None and any(f not in FINGERS and f is not None for f in finger_map):
             raise ValueError("Неизвестный палец")
+        if imu_mount is not None and imu_mount not in MOUNT_PRESETS:
+            raise ValueError(f"Неизвестное крепление «{imu_mount}». Доступны: {', '.join(MOUNT_PRESETS)}")
+        if hand is not None and hand not in ("right", "left"):
+            raise ValueError("hand: right или left")
+        if debounce_ms is not None and (type(debounce_ms) is not int or not 0 <= debounce_ms <= 2000):
+            raise ValueError("debounce_ms: целое число от 0 до 2000")
+        if effects_enabled is not None and type(effects_enabled) is not bool:
+            raise ValueError("effects_enabled: нужно логическое значение")
+        if channel_roles is not None:
+            if len(channel_roles) > MAX_CHANNELS or any(not isinstance(r, dict) or
+                    any(type(r.get(key, False)) is not bool for key in ("grip", "cmd")) for r in channel_roles):
+                raise ValueError("channel_roles: не более восьми ролей с логическими grip/cmd")
+            current = [r.as_dict() for r in normalize_roles(self._stored_roles, max(len(channel_roles), 8))]
+            current[:len(channel_roles)] = [{"grip": r.get("grip", False), "cmd": r.get("cmd", False)}
+                                           for r in channel_roles]
+            channel_roles = current
+        values = {key: value for key, value in {
+            "joint_map": joint_map, "pose_version": pose_version, "effects_enabled": effects_enabled,
+            "imu_mount": imu_mount, "hand": hand, "channel_roles": channel_roles,
+            "finger_map": finger_map, "debounce_ms": debounce_ms,
+        }.items() if value is not None}
+        self.storage.put_many(values)
+        representation_changed = pose_version is not None and pose_version != self.pose_version
         if joint_map is not None:
             self.joint_map = joint_map
-            self.storage.put("joint_map", joint_map)
         if pose_version is not None:
             self.pose_version = pose_version
-            self.storage.put("pose_version", pose_version)
         if effects_enabled is not None:
             self.effects_enabled = effects_enabled
-            self.storage.put("effects_enabled", effects_enabled)
         if imu_mount is not None:
-            self.imu_tracker.set_mount(imu_mount)          # ValueError — неизвестный пресет
-            self.storage.put("imu_mount", imu_mount)
+            self.imu_tracker.set_mount(imu_mount)
             self.imu_tracker.reset()                       # прежняя поза в других осях бессмысленна
         if hand is not None:
-            if hand not in ("right", "left"):
-                raise ValueError("hand: right или left")
             self.hand = hand
-            self.storage.put("hand", hand)
         if channel_roles is not None:
-            current = [r.as_dict() for r in normalize_roles(self._stored_roles, max(len(channel_roles), 8))]
-            current[: len(channel_roles)] = [{"grip": bool(r.get("grip")), "cmd": bool(r.get("cmd"))} for r in channel_roles]
-            self._stored_roles = current
-            self.storage.put("channel_roles", current)
+            self._stored_roles = channel_roles
         if finger_map is not None:
             self.finger_map = finger_map
-            self.storage.put("finger_map", finger_map)
         if debounce_ms is not None:
             self.debounce_ms = debounce_ms
-            self.storage.put("debounce_ms", debounce_ms)
+        if representation_changed:
+            # Фиксированные суставные слоты и уплотнённые legacy-метки нельзя смешивать.
+            # Следующий кадр заново определяет каналы; калибровка читается по прежним индексам.
+            self._suspend_gestures("Изменилось представление: сначала выйдите из текущей позы")
+            self._set_mode("none")
+            self.capture = None
+            self.wizard.reset()
+            self.last_calibration = None
+            self.last_device_time_ms = None
+            self.grip = 0.0
         self._dirty = True
 
     # ================= состояние для интерфейса =================

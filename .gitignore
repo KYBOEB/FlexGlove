@@ -27,6 +27,7 @@ dist/
 
 # Полные снимки браузерной приёмки; отобранные примеры хранятся отдельно.
 docs/analysis/img/laptop-layout/
+docs/analysis/img/review-regressions/
 
 # Личные аудиофразы
 audio/*

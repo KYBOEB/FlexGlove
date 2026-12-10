@@ -9,6 +9,8 @@ import tempfile
 import sys
 import subprocess
 import base64
+import time
+import traceback
 
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
@@ -73,6 +75,70 @@ window.requestAnimationFrame=callback=>{
 };
 window.cancelAnimationFrame=id=>{const e=pending.get(id);if(e?.timer!==undefined)clearTimeout(e.timer);
   if(e?.frame!==undefined)nativeCancel(e.frame);pending.delete(id);};"""
+
+NAVIGATION_TRACE = """() => {
+  window.__qaNavigation = [];
+  const heartbeat=()=>{window.__qaRafAt=performance.now();requestAnimationFrame(heartbeat);};
+  requestAnimationFrame(heartbeat);
+  for (const type of ['pointerdown','pointerup','click','hashchange','resize'])
+    window.addEventListener(type, e => {
+      const target=e.target instanceof Element ? e.target.closest('a,button,canvas') : null;
+      window.__qaNavigation.push({type,at:performance.now(),x:e.clientX,y:e.clientY,tab:target?.dataset.tab,
+        target:target?.outerHTML.slice(0,400),hash:location.hash,
+        inner:[innerWidth,innerHeight],dpr:devicePixelRatio});
+      if(window.__qaNavigation.length>80)window.__qaNavigation.shift();
+    },true);
+}"""
+
+
+def navigation_state(page):
+    return page.evaluate("""() => ({hash:location.hash,
+      selected:document.querySelector('.tab.active')?.dataset.tab,
+      inner:[innerWidth,innerHeight],outer:[outerWidth,outerHeight],dpr:devicePixelRatio,
+      viewport:{width:visualViewport.width,height:visualViewport.height,scale:visualViewport.scale},
+      rafAgeMs:window.__qaRafAt===undefined ? null : performance.now()-window.__qaRafAt,
+      scroll:[scrollX,scrollY],events:window.__qaNavigation,
+      elements:[...document.querySelectorAll('.tab,.page,.modal,.topbar')].map(e=>({
+        id:e.id,tab:e.dataset.tab,hidden:e.hidden,display:getComputedStyle(e).display,
+        visibility:getComputedStyle(e).visibility,rect:e.getBoundingClientRect().toJSON()}))})""")
+
+
+def navigate(page, tab, attempts, worker):
+    button = page.locator(f'.tab[href="#{tab}"]')
+    attempt = {"target": tab, "zoom": zoom_value(worker), "before": navigation_state(page),
+               "box": button.bounding_box(), "visible":button.is_visible(), "enabled":button.is_enabled()}
+    box = attempt["box"]
+    if box:
+        attempt["click_center"] = {"x":box["x"]+box["width"]/2, "y":box["y"]+box["height"]/2}
+    attempts.append(attempt)
+    started = time.monotonic()
+    try:
+        button.click()
+        wait_navigation(page, tab)
+    finally:
+        attempt["elapsed_s"] = time.monotonic() - started
+        attempt["after"] = navigation_state(page)
+        if sys.exc_info()[0]:
+            print(json.dumps({"navigation_failure":attempt},ensure_ascii=False),flush=True)
+
+
+def wait_navigation(page, tab, timeout=10000):
+    # DOM-навигация не зависит от кадров WebGL. RAF-поллинг может перестать
+    # проверять уже видимую вкладку при задержке кадров (Windows SwiftShader).
+    page.wait_for_function("""tab => {
+      const panel=document.querySelector('#tab-'+tab), button=document.querySelector('.tab.active');
+      return location.hash==='#'+tab && button?.dataset.tab===tab &&
+        button.getAttribute('aria-current')==='page' && !panel.hidden &&
+        panel.getBoundingClientRect().width>0 && panel.getBoundingClientRect().height>0 &&
+        getComputedStyle(panel).visibility==='visible' && getComputedStyle(panel).display!=='none';
+    }""", arg=tab, polling=50, timeout=timeout)
+
+
+def zoom_value(worker):
+    return worker.evaluate("""async () => {
+      const tab=(await chrome.tabs.query({})).find(t=>t.url?.startsWith('http://127.0.0.1:'));
+      return chrome.tabs.getZoom(tab.id);
+    }""")
 
 
 def capture(page, rows, label, baseline, screenshot=True):
@@ -155,6 +221,7 @@ def zoom(worker, factor):
 
 
 def main():
+    global OUT
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -166,6 +233,7 @@ def main():
     parser.add_argument("--joints", action="store_true", help="Шесть каналов и суставный профиль")
     parser.add_argument("--visual-only", action="store_true", help="Повтор снимков без вращений и промежуточного resize")
     args = parser.parse_args()
+    OUT = OUT / ("joints" if args.joints else "legacy")
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="flexglove-layout-") as temporary, sync_playwright() as pw:
         temporary = Path(temporary)
@@ -177,13 +245,15 @@ def main():
                              "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         if args.browser:
             options["executable_path"] = args.browser
-        browser = pw.chromium.launch_persistent_context(str(temporary / "profile"), **options)
-        rows, errors, completed = [], [], False
+        browser = None
+        rows, errors, navigation, completed = [], [], [], False
         try:
+            browser = pw.chromium.launch_persistent_context(str(temporary / "profile"), **options)
             worker = browser.service_workers[0] if browser.service_workers else browser.wait_for_event("serviceworker")
             page = browser.pages[0]
             page.set_default_timeout(10000)
             page.add_init_script(THROTTLE)
+            page.add_init_script(f"({NAVIGATION_TRACE})()")
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.route("**/hand3d.js?*", preview.instrument)
             if args.baseline:
@@ -237,10 +307,9 @@ def main():
                         print(tag, flush=True)
                         for tab in ["hand", "gestures", "signals", "settings", "hand"]:
                             prior_tab=page.locator('.tab.active').get_attribute('data-tab')
-                            page.locator(f'.tab[href="#{tab}"]').click()
-                            page.wait_for_function("tab=>!document.querySelector('#tab-'+tab).hidden", arg=tab)
+                            navigate(page, tab, navigation, worker)
                             if not args.baseline and prior_tab != tab:
-                                page.wait_for_function('scrollY===0 && scrollX===0')
+                                page.wait_for_function('scrollY===0 && scrollX===0', polling=50)
                             if tab == "settings":
                                 page.locator('#srcKind [data-kind="serial"]').click()
                             capture(page, rows, f"{tag}-{tab}-{len(rows)}", args.baseline)
@@ -340,10 +409,15 @@ def main():
                     print(f'Не удалось снять кадр ошибки: {error}',flush=True)
             filename = ("probe.json" if args.probe else "baseline.json" if args.baseline else
                         "smoke.json" if args.smoke else "visual.json" if args.visual_only else "results.json")
-            (OUT / filename).write_text(json.dumps({"completed":completed,"results":rows,"page_errors":errors},
+            (OUT / filename).write_text(json.dumps({"completed":completed,"results":rows,"page_errors":errors,
+                                                  "navigation":navigation,
+                                                  "failure":navigation_state(page) if sys.exc_info()[0] and 'page' in locals() else None,
+                                                  "exception":traceback.format_exc() if sys.exc_info()[0] else None,
+                                                  "browser":browser.browser.version if browser and browser.browser else None},
                                                   ensure_ascii=False,indent=2),encoding="utf-8")
             try:
-                browser.close()
+                if browser:
+                    browser.close()
             finally:
                 server.terminate()
                 server.wait(timeout=10)

@@ -47,6 +47,7 @@ class GestureSystem:
         self.context: dict | None = None
         self.training: dict | None = None
         self.training_result: dict | None = None
+        self.attempt_ids: set[str] = set()       # включая отменённые до доставки POST
         self.last_event: dict | None = None
         self.sequence = 0
         self.session = uuid.uuid4().hex
@@ -73,7 +74,11 @@ class GestureSystem:
     def compatible(self, template: dict) -> bool:
         return self.context is not None and template["context"] == self.context
 
-    def begin(self, name: str, now: float, context: dict, template_id: str | None = None) -> None:
+    def begin(self, name: str, now: float, context: dict, template_id: str | None = None,
+              attempt_id: str | None = None) -> None:
+        attempt_id = attempt_id or uuid.uuid4().hex
+        if attempt_id in self.attempt_ids:
+            raise ValueError("Попытка обучения уже использована или отменена")
         if self.training:
             raise ValueError("Уже идёт обучение")
         name = name.strip()
@@ -86,12 +91,21 @@ class GestureSystem:
             raise ValueError("Нельзя переобучить жест другого профиля: создайте новый жест в текущем профиле")
         self.reset("Обучение: держите позу неподвижно около секунды")
         self.training_result = None
-        self.training = {"name": name, "id": template_id, "started": now, "context": deepcopy(context),
+        self.attempt_ids.add(attempt_id)
+        self.training = {"name": name, "id": template_id, "attempt_id": attempt_id,
+                         "started": now, "context": deepcopy(context),
                          "samples": [], "times": []}
+
+    def cancel_attempt(self, attempt_id: str) -> None:
+        # Отмена может обогнать отложенный POST. Его поздний старт запрещён.
+        self.attempt_ids.add(attempt_id)
+        if self.training and self.training["attempt_id"] == attempt_id:
+            self.suspend("Обучение отменено")
 
     def cancel_training(self, reason: str) -> None:
         if self.training:
-            self.training_result = {"status": "error", "message": reason}
+            self.training_result = {"status": "error", "message": reason,
+                                    "attempt_id": self.training["attempt_id"]}
             self.training = None
 
     def suspend(self, reason: str) -> None:
@@ -146,7 +160,7 @@ class GestureSystem:
                     "thresholds": asdict(th), "audio": old.get("audio"),
                     "effect": tr.get("effect") if tr.get("effect") is not None else old.get("effect", "none")})
                 self.training = None
-                self.training_result = {"status": "saved", "id": saved["id"],
+                self.training_result = {"status": "saved", "id": saved["id"], "attempt_id": tr["attempt_id"],
                     "message": "Эталон сохранён", "similar": similar}
                 self.reload()
             return None
@@ -210,6 +224,6 @@ class GestureSystem:
                 "reason": self.reason, "thresholds": asdict(self.thresholds),
                 "nearest_distance": self.distances[0][0] if self.distances else None,
                 "second_distance": self.distances[1][0] if len(self.distances) > 1 else None,
-                "training": ({"name": self.training["name"],
+                "training": ({"name": self.training["name"], "attempt_id": self.training["attempt_id"],
                     "progress": min(1, max(0, now - self.training["started"]) / self.thresholds.train_s)}
                     if self.training else None), "training_result": self.training_result}
