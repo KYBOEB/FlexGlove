@@ -69,6 +69,8 @@
       else a.removeAttribute("aria-current");
     });
     document.body.classList.toggle("on-hand", tab === "hand");
+    // Прокрутка длинной вкладки не должна оставлять сцену руки за верхним краем окна.
+    window.scrollTo(0, 0);
     if (tab === "signals") refreshRecordings();
   }
   window.addEventListener("hashchange", showTab);
