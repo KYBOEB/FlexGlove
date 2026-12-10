@@ -130,10 +130,12 @@
         </div>
       </div>
       <canvas id="chart" class="chart"></canvas>
+      <div class="table-scroll" role="region" aria-label="Показания каналов" tabindex="0">
       <table class="ch-table">
         <thead><tr><th>Канал</th><th>Палец</th><th>Сырое</th><th>Фильтр</th><th>Δ от ладони</th><th>Сгиб</th><th>Состояние</th><th>Калибровка</th><th>Ладонь / кулак</th></tr></thead>
         <tbody id="chBody"></tbody>
       </table>
+      </div>
       <p class="hint" id="sigHint"></p>
     </div>
       <details class="card wide advanced">
@@ -284,10 +286,12 @@
       </div>
     </div>
     <div class="wz-body" id="wzReview" hidden>
+      <div class="table-scroll" role="region" aria-label="Результаты калибровки" tabindex="0">
       <table class="ch-table wz-table">
         <thead><tr><th>Канал</th><th>Палец</th><th>Ладонь</th><th>Кулак</th><th>Размах</th><th>Шум</th><th>Оценка</th></tr></thead>
         <tbody id="wzRows"></tbody>
       </table>
+      </div>
       <p class="hint" id="wzHint"></p>
     </div>
     <div class="row wz-actions">

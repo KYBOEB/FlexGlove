@@ -25,6 +25,9 @@ dist/
 # резервные копии истории git (git bundle)
 *.bundle
 
+# Полные снимки браузерной приёмки; отобранные примеры хранятся отдельно.
+docs/analysis/img/laptop-layout/
+
 # Личные аудиофразы
 audio/*
 !audio/README.md
