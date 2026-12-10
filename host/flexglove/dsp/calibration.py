@@ -57,13 +57,22 @@ class CalibrationCapture:
         self.started = started
         self.duration = duration
         self.samples: list[list[float]] = [[] for _ in range(n_channels)]
+        self.times: list[list[float]] = [[] for _ in range(n_channels)]
 
-    def add(self, channel: int, value: float) -> None:
+    def add(self, channel: int, value: float, now: float | None = None) -> None:
         if channel < len(self.samples):
+            if now is not None:
+                times = self.times[channel]
+                if not self.started < now <= self.started + self.duration or times and now <= times[-1]:
+                    return
+                times.append(now)
             self.samples[channel].append(value)
 
     def done(self, now: float) -> bool:
         return now - self.started >= self.duration
 
     def result(self) -> list[float | None]:
-        return [statistics.median(s) if s else None for s in self.samples]
+        return [statistics.median(s) if len(s) >= 10 and (not times or
+                (times[-1] - times[0] >= self.duration * .85 and
+                 max(b - a for a, b in zip([self.started] + times, times + [self.started + self.duration])) <= .15))
+                else None for s, times in zip(self.samples, self.times)]

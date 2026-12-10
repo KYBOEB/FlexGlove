@@ -41,6 +41,7 @@ def player(tmp_path, limit=4):
 def engine(tmp_path):
     clock = Clock()
     e = Engine(Storage(tmp_path / "test.db"), tmp_path, clock=clock, audio=player(tmp_path))
+    e.set_settings(pose_version="finger-bend-v1")  # регрессия прежнего двухсенсорного профиля
     e.on_source_status(kind="mock", connected=True)
     return e, clock
 
@@ -236,6 +237,7 @@ def test_learning_and_calibration_block_events_and_cancel_queue(tmp_path, blocki
 def test_rename_delete_and_multiple_api_clients_do_not_recognize_twice(tmp_path):
     app = create_app(tmp_path / "api.db")
     e = app.state.flex.engine
+    e.set_settings(pose_version="finger-bend-v1")
     clock = Clock()
     e.clock = clock
     e.audio = player(tmp_path)

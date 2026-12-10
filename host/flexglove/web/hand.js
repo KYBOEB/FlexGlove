@@ -48,9 +48,34 @@
 
     /** bends: { finger: 0..1 | null } */
     set(bends) {
+      if (this.jointLayer) this.jointLayer.style.display = "none";
+      for (const f of ORDER) this.parts[f].style.display = "";
       for (const f of ORDER) this.target[f] = f in bends ? bends[f] : null;
       if (this.static) { for (const f of ORDER) this.cur[f] = this.target[f] ?? 0; this._draw(); return; }
       if (!this._raf) this._raf = requestAnimationFrame(() => this._step());
+    }
+
+    /** Запасной силуэт: отдельная локальная цепочка трёх суставов, без распределения сгиба. */
+    setJoints(joints, hand) {
+      if (this._raf) { cancelAnimationFrame(this._raf); this._raf = null; }
+      if (!this.jointLayer) this.jointLayer = el("g", {}, this.svg);
+      this.jointLayer.style.display = "";
+      this.jointLayer.innerHTML = "";
+      this.jointLayer.setAttribute("transform", hand === "left" ? "translate(184 0) scale(-1 1)" : "");
+      for (const f of ORDER) {
+        this.parts[f].style.display = "none";
+        const g = G[f];
+        let parent = el("g", {transform: `translate(${g.x} ${g.y}) rotate(${g.a})`}, this.jointLayer);
+        for (let j = 1; j <= 3; j++) {
+          const value = joints[f]?.[j], length = g.len * [.45, .32, .23][j - 1];
+          const angle = Math.max(0, Math.min(1, value ?? 0)) * (f === "thumb" ? [35, 50, 70] : [85, 100, 67])[j - 1];
+          const pivot = el("g", {transform: `rotate(${angle})`}, parent);
+          const part = el("rect", {x: -g.w / 2, y: -length, width: g.w, height: length + 4,
+            rx: g.w / 3, class: "h-finger" + (value == null ? " off" : "")}, pivot);
+          if (this.onFinger) part.addEventListener("click", () => this.onFinger(f));
+          parent = el("g", {transform: `translate(0 ${-length})`}, pivot);
+        }
+      }
     }
 
     _step() {

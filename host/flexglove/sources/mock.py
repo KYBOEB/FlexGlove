@@ -194,7 +194,7 @@ class MockSource(Source):
                 step_left -= dt
                 if step_left <= 0:
                     bends, step_left = next(seq)
-                    self.target = list(bends)
+                    self.target = [bends[i % len(bends)] for i in range(self.n)]
             values = []
             for i in range(self.n):
                 self.level[i] += alpha * (self.target[i] - self.level[i])

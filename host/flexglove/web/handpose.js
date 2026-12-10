@@ -38,6 +38,18 @@ export function jointAngles(finger, bend) {
   return { proximal: L.proximal * lag(b), intermediate: L.intermediate * lead(b), distal: L.distal * lead(b) };
 }
 
+/** Суставный профиль: только локальный сгиб. CMC — одна ось across, без оппозиции.
+ * Неназначенные суставы thumb/index/middle прямые; остальные пальцы расслаблены.
+ * Это исходная поза для отображения, а не измерение остальных пальцев. */
+export function independentAngles(finger, bends = {}) {
+  if (finger === "ring" || finger === "pinky") return jointAngles(finger, NEUTRAL_BEND);
+  const b = [1, 2, 3].map(j => clamp01(bends[j]));
+  if (finger === "thumb") return { metacarpalAcross: LIMITS.thumb.metacarpalAcross * b[0],
+    metacarpalOppose: 0, proximal: LIMITS.thumb.proximal * b[1], distal: LIMITS.thumb.distal * b[2] };
+  return { proximal: LIMITS.finger.proximal * b[0], intermediate: LIMITS.finger.intermediate * b[1],
+    distal: LIMITS.finger.distal * b[2] };
+}
+
 /** Состояние пальца словами по сгибу 0..1. */
 export function bendWord(bend) {
   return bend < 0.25 ? "разогнут" : bend < 0.65 ? "полусогнут" : "согнут";

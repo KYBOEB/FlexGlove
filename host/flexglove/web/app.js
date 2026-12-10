@@ -13,6 +13,17 @@
   const handMain = new HandView($("#handMain"), { onFinger: (f) => demoToggleFinger(f) });   // 2D, если нет WebGL
   const wzHand = new HandView($("#wzHand"), { static: true });
   const chart = new LaneChart($("#chart"));
+  const effects = new GestureEffects($("#gestureEffects"));
+  const EFFECT_NAMES = {none: "Без эффекта", attention: "👆 💡", talk: "✌️ 💬", together: "✊ ✨"};
+  const effectOptions = selected => Object.entries(EFFECT_NAMES).map(([v, title]) => `<option value="${v}" ${v === (selected || "none") ? "selected" : ""}>${title}</option>`).join("");
+  const isJoint = () => S?.pose_version === "joints-v1";
+  const channelName = i => isJoint() ? (S.joint_map[i] ? `${fname(S.joint_map[i].finger)} · сустав ${S.joint_map[i].joint}` : "Не используется") : fname(S.finger_map[i] || "Не используется");
+  function liveJoints(chans) {
+    const joints = {};
+    S.joint_map.forEach((c, i) => { if (c && chans[i] && !chans[i].stale && chans[i].bend != null && chans[i].cal.valid)
+      (joints[c.finger] ||= {})[c.joint] = chans[i].bend; });
+    return joints;
+  }
   let hand3d = null;                                   // 3D-рука (hand3d.js, ES-модуль); null — 2D-силуэт
   function init3d() {
     if (hand3d || !window.FlexHand3D) return;
@@ -61,6 +72,7 @@
 
   // ---------------- вкладки ----------------
   function showTab() {
+    effects.clear();
     const tab = ["#gestures", "#signals", "#settings"].includes(location.hash) ? location.hash.slice(1) : "hand";
     $$(".page").forEach((p) => (p.hidden = p.id !== "tab-" + tab));
     $$(".tab").forEach((a) => {
@@ -78,6 +90,11 @@
   // ---------------- WebSocket ----------------
   let wsLive = false, lastSnapshot = 0, activeWS = null;
   function connectionLost() {
+    effects.reset();
+    if (WZ.open) {
+      clearInterval(WZ.timer); WZ.epoch++; WZ.phase = "intro"; WZ.interrupted = true;
+      wizardAPI("/api/calibration/wizard-cancel").catch(() => {});
+    }
     wsLive = false;
     $("#sideDot").className = "dot";
     $("#sideSrc").textContent = "Нет связи с приложением. Переподключение…";
@@ -120,12 +137,16 @@
     wbox.hidden = !warns.length;
 
     // рука
-    const bends = bendsByFinger(chans.map((c) => (c.stale ? 0 : c.bend)), map);
-    handMain.set(bends); handSettings.set(bends);
+    const bends = bendsByFinger(chans.map((c) => (c.stale ? null : c.bend)), map);
+    const joints = isJoint() ? liveJoints(chans) : undefined;
+    if (joints) { handMain.setJoints(joints, S.hand); handSettings.setJoints(joints, S.hand); }
+    else { handMain.set(bends); handSettings.set(bends); }
     const ori = S.orientation;
-    if (hand3d) hand3d.setTarget({ q: ori && !ori.stale ? ori.q_world : null, bends, sensed: new Set(map.slice(0, n)), hand: S.hand });
+    const pose = {q: ori && !ori.stale ? ori.q_world : null, bends, joints,
+      sensed: new Set(joints ? Object.keys(joints) : map.slice(0, n).filter((f, i) => f && !chans[i]?.stale)), hand: S.hand};
+    if (hand3d) hand3d.setTarget(pose);
     if (gesturePreview) {
-      gesturePreview.setTarget({ q: ori && !ori.stale ? ori.q_world : null, bends, sensed: new Set(map.slice(0, n)), hand: S.hand });
+      gesturePreview.setTarget(pose);
       gesturePreview.mirror = hand3d;
     }
     renderSide(src, connected, chans, map, ori);
@@ -140,10 +161,14 @@
 
     // сигналы
     if (S.mode !== "none") {
-      chart.labels = chans.map((_, i) => `S${i + 1} · ${fname(map[i] || "")}`);
+      chart.labels = chans.map((_, i) => {
+        const c = isJoint() && S.joint_map[i];
+        return c ? `S${i + 1} · ${{thumb:"больш.", index:"указ.", middle:"средн."}[c.finger]} ${c.joint}` : `S${i + 1} · ${channelName(i)}`;
+      });
       chart.cal = chans.map((c) => c.cal);
-      chart.push(performance.now() / 1000, chans.map((x) => x.raw), chans.map((x) => (x.filtered ?? x.bit)),
-        chans.map((x) => (x.stale ? null : x.bend)));
+      chart.push(performance.now() / 1000, chans.map(x => x.stale ? null : x.raw),
+        chans.map(x => x.stale ? null : S.mode === "bits" ? x.bit : x.filtered),
+        chans.map((x) => (x.stale || S.mode !== "bits" && !x.cal.valid ? null : x.bend)));
     }
     renderChannelTable(chans, map);
     renderSignalsToolbar();
@@ -173,6 +198,11 @@
       : `a: ${imu.ax}; ${imu.ay}; ${imu.az} мг · g: ${(imu.gx / 10).toFixed(1)}; ${(imu.gy / 10).toFixed(1)}; ${(imu.gz / 10).toFixed(1)} °/с` +
         (imu.stale ? " · устарело" : "");
     renderFingerMap(Math.max(n, 5), map, S.roles || []);
+    $("#effectsEnabled").checked = S.effects_enabled;
+    $("#poseVersion").value = S.pose_version;
+    $("#profileHint").textContent = isJoint() ? "Новый профиль: каждый канал меняет только назначенный сустав. Старые эталоны сохранены; для этого профиля обучите их заново."
+      : "Сохранены прежние назначения и семантика жестов. Выберите суставный профиль явно; старые эталоны останутся прежними.";
+    effects.update(S);
     renderGestures();
     const hs = $("#handSide"); if (document.activeElement !== hs) hs.value = S.hand || "right";
     const mt = $("#imuMount"); if (document.activeElement !== mt && ori) mt.value = ori.mount;
@@ -202,10 +232,11 @@
     $("#sideErrors").hidden = !errors.length;
 
     const gs = S.gesture_system || {}, ts = gs.templates || [];
-    const fresh = connected && chans.length > 0 && chans.every(c => !c.stale)
+    const measured = isJoint() ? S.joint_map.flatMap((c, i) => c ? [chans[i]] : []) : chans;
+    const fresh = connected && measured.length > 0 && measured.every(c => c && !c.stale)
       && !gs.reason?.startsWith("Недостаточно свежих данных");
     const candidate = fresh && ts.find(t => t.id === gs.candidate && t.compatible);
-    const calibrated = chans.length > 0 && chans.every(c => c.mode === "calibrated");
+    const calibrated = measured.length > 0 && measured.every(c => c?.mode === "calibrated");
     let main = "Покажите жест";
     if (!connected) main = "Подключите источник";
     else if (!fresh) main = "Нет свежих данных";
@@ -254,23 +285,23 @@
   }
 
   function renderChannelTable(chans, map) {
-    const key = chans.length + "|" + map.join();
+    const key = JSON.stringify([chans.length, map, S.joint_map, S.pose_version]);
     if (key !== tableKey) {
       tableKey = key;
       $("#chBody").innerHTML = chans.map((_, i) => `<tr><td><span class="swatch" style="background:${CHANNEL_COLORS[i]}"></span>S${i + 1}</td>
-        <td>${fname(map[i] || "")}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("");
+        <td>${channelName(i)}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join("");
     }
     const rows = $("#chBody").children;
     chans.forEach((ch, i) => {
       const td = rows[i].children;
-      td[2].textContent = ch.raw ?? "—";
-      td[3].textContent = ch.filtered ?? "—";
+      td[2].textContent = ch.stale ? "—" : ch.raw ?? "—";
+      td[3].textContent = ch.stale ? "—" : ch.filtered ?? "—";
       const base = ch.cal.open ?? ch.rest;
       td[4].textContent = ch.raw != null && base != null ? fmtDelta(ch.raw - base) : "—";
-      td[5].textContent = ch.stale ? "—" : pct(ch.bend);
-      td[6].textContent = ch.stale ? "—" : bendWord(ch.bend);
+      td[5].textContent = ch.stale || S.mode !== "bits" && !ch.cal.valid ? "—" : pct(ch.bend);
+      td[6].textContent = ch.stale || ch.bend == null ? "—" : bendWord(ch.bend);
       const mode = ch.stale ? "stale" : ch.mode;
-      const html = `<span class="pill ${mode}">${ch.stale ? "нет данных" : MODE_TEXT[ch.mode] || ch.mode}</span>`;
+      const html = `<span class="pill ${mode}">${ch.stale ? "нет данных" : ch.quality === "weak" ? "слабый сигнал" : MODE_TEXT[ch.mode] || ch.mode}</span>`;
       if (td[7].innerHTML !== html) td[7].innerHTML = html;
       td[8].textContent = ch.cal.open != null || ch.cal.fist != null
         ? `${ch.cal.open != null ? Math.round(ch.cal.open) : "—"} / ${ch.cal.fist != null ? Math.round(ch.cal.fist) : "—"}` : "—";
@@ -295,15 +326,23 @@
   }
 
   function renderFingerMap(n, map, roles) {
-    const shown = S.n_channels || n;
-    const key = shown + "|" + map.join() + "|" + JSON.stringify(roles);
+    const shown = Math.max(6, S.n_channels || n);
+    const key = JSON.stringify([shown, map, roles, S.joint_map, S.pose_version, S.n_channels, S.channels.map(c => c.stale)]);
     if (key === mapKey) return;
     mapKey = key;
-    const opts = (sel) => (sel ? "" : '<option value="" selected disabled>Не назначен</option>') +
+    const opts = (sel) => `<option value="" ${!sel ? "selected" : ""}>Не используется</option>` +
       META.fingers.map((f) => `<option value="${f}" ${f === sel ? "selected" : ""}>${fname(f)}</option>`).join("");
+    const jointOpts = i => {
+      const current = S.joint_map[i], value = current ? `${current.finger}:${current.joint}` : "";
+      return `<option value="" ${!value ? "selected" : ""}>Не используется</option>` + ["thumb", "index", "middle"].flatMap(f => [1, 2, 3].map(j => {
+        const used = S.joint_map.some((c, k) => k !== i && c?.finger === f && c?.joint === j);
+        const part = f === "thumb" ? ["основание CMC", "MCP", "IP"][j - 1] : ["основание MCP", "средний PIP", "возле ногтя DIP"][j - 1];
+        return `<option value="${f}:${j}" ${value === `${f}:${j}` ? "selected" : ""} ${used ? "disabled" : ""}>${fname(f)} · ${j} ${part}</option>`;
+      })).join("");
+    };
     $("#fingerMap").innerHTML = Array.from({ length: shown }, (_, i) =>
-      `<div class="fm-row"><label for="finger-${i}"><span class="swatch" style="background:${CHANNEL_COLORS[i]}"></span>Канал S${i + 1}</label>
-        <select id="finger-${i}" data-ch="${i}">${opts(map[i])}</select></div>`).join("");
+      `<div class="fm-row"><label for="finger-${i}"><span class="swatch" style="background:${CHANNEL_COLORS[i]}"></span>S${i + 1}${i >= S.n_channels || S.channels[i]?.stale ? " · нет данных" : ""}</label>
+        <select id="finger-${i}" data-ch="${i}" ${isJoint() && i >= 6 ? "disabled" : ""}>${isJoint() ? jointOpts(i) : opts(map[i])}</select></div>`).join("");
   }
 
   // Имена и названия файлов приходят из пользовательских данных; всегда экранируем HTML.
@@ -324,6 +363,9 @@
   function compatibilityReason(t, gs) {
     if (t.compatible) return "Готов к распознаванию";
     if (t.context.profile !== gs.profile) return "Подключите источник, с которым обучали жест";
+    if ((t.context.pose_version || "finger-bend-v1") !== S.pose_version)
+      return "Другая версия позы: прежний сгиб пальца и независимые суставы несовместимы. Обучите жест заново.";
+    if (isJoint()) return "Изменились суставы, доступные каналы, калибровка или обработка. Обучите жест заново.";
     const reasons = [];
     if (t.context.channels.length !== S.n_channels) reasons.push("число каналов");
     else {
@@ -353,6 +395,7 @@
         return `<div class="learned-gesture" data-id="${esc(t.id)}">
           <button class="gesture-thumbnail-button" data-gesture-action="view" aria-label="Посмотреть жест ${esc(t.name)}"><img class="gesture-thumbnail" data-thumbnail="${esc(t.id)}" alt="3D-эталон: ${esc(t.name)}" hidden><span class="small">Готовится 3D-вид…</span></button>
           <strong>${esc(t.name)}</strong><span class="small">${esc(compatibilityReason(t, gs))}</span>
+          <label>Эффект <select data-effect="${esc(t.id)}">${effectOptions(t.effect)}</select></label>
           <label>Аудиофраза <select data-audio="${esc(t.id)}"><option value="">Аудио не назначено</option>${files.map(f => `<option value="${esc(f)}" ${f === t.audio ? "selected" : ""}>${esc(f)}${audioFiles.includes(f) ? "" : " (файл отсутствует)"}</option>`).join("")}</select></label>
           <span class="small">${t.audio_available ? "MP3 доступен" : t.audio ? "Файл MP3 отсутствует в папке" : "Аудио не назначено"}</span>
           <div class="row"><button class="ghost small" data-gesture-action="rename">Переименовать</button>
@@ -375,7 +418,7 @@
   }
   let gesturePreview = null, gestureDialog = null, thumbnailBusy = false;
   const thumbnails = new Map();
-  const thumbnailKey = t => JSON.stringify([t.context.hand, t.context.channels.map(c => c.finger), t.reference]);
+  const thumbnailKey = t => JSON.stringify([t.context.pose_version || "finger-bend-v1", t.context.hand, t.context.channels.map(c => [c.finger, c.joint]), t.reference]);
 
   function applyThumbnails(templates) {
     for (const t of templates) {
@@ -423,12 +466,14 @@
     $("#gestureDialog").hidden = false;
     $("#gestureDialogTitle").textContent = viewOnly ? "Сохранённый жест" : template ? "Обучить жест заново" : "Создать жест";
     $("#gestureName").value = template?.name || "";
+    $("#gestureEffect").innerHTML = effectOptions(template?.effect);
+    $("#gestureEffect").disabled = viewOnly;
     $("#gestureName").disabled = viewOnly;
     $("#gestureDialogStatus").textContent = "";
     $("#gesturePreview").hidden = viewOnly;
     $("#gestureSaved").hidden = !viewOnly;
     $("#gestureTrain").hidden = viewOnly;
-    $("#gesturePreviewHint").textContent = viewOnly ? "Сохранённый эталон. Светлые пальцы — без сенсоров." : "Покажите позу и держите её неподвижно около секунды. Светлые пальцы — без сенсоров.";
+    $("#gesturePreviewHint").textContent = viewOnly ? "Сохранённый эталон. Светлые пальцы — без сенсоров." : "Покажите позу и держите её неподвижно около секунды. Разведение и остальные пальцы не измеряются.";
     if (!viewOnly) {
       gesturePreview = window.FlexHand3D?.create($("#gesturePreview"));
       if (!gesturePreview) $("#gesturePreview").textContent = "3D-предпросмотр недоступен: требуется WebGL";
@@ -468,6 +513,7 @@
     }
     $("#gestureTrain").disabled = !!tr || dialog.started;
     $("#gestureName").disabled = !!tr || dialog.started || dialog.saved;
+    $("#gestureEffect").disabled = !!tr || dialog.started || dialog.saved;
     $("#gestureClose").textContent = dialog.started ? "Отменить обучение" : "Закрыть";
     if (dialog.started && tr) $("#gestureDialogStatus").textContent = `Запись: ${Math.round(tr.progress * 100)} %. Не двигайтесь`;
   }
@@ -485,6 +531,11 @@
     $("#createGesture").focus();
   }
   $("#createGesture").addEventListener("click", () => openGestureDialog());
+  $("#suggestedGestures").addEventListener("click", e => {
+    const key = e.target.closest("[data-pose]")?.dataset.pose;
+    if (!key) return;
+    openGestureDialog({name: {attention: "Внимание", talk: "Говорим", together: "Вместе"}[key], effect: key});
+  });
   $("#gestureClose").addEventListener("click", closeGestureDialog);
   $("#gestureTrain").addEventListener("click", async () => {
     if (!gestureDialog || gestureDialog.started) return;
@@ -495,7 +546,7 @@
     dialog.sawTraining = false;
     dialog.startConfirmed = false;
     $("#gestureTrain").disabled = true;
-    dialog.request = api("/api/gestures/train", {method:"POST", body:{name, template_id:dialog.id}})
+    dialog.request = api("/api/gestures/train", {method:"POST", body:{name, template_id:dialog.id, effect:$("#gestureEffect").value}})
       .then(() => { dialog.startConfirmed = true; })
       .catch(e => { dialog.started = false; $("#gestureDialogStatus").textContent = e.message; $("#gestureTrain").disabled = false; });
     await dialog.request;
@@ -504,7 +555,7 @@
   $("#gestureDialog").addEventListener("keydown", e => {
     if (e.key === "Escape") { e.stopPropagation(); closeGestureDialog(); }
     if (e.key === "Tab") {
-      const controls = $$("#gestureDialog button, #gestureDialog input").filter(el => !el.disabled && !el.hidden);
+      const controls = $$("#gestureDialog button, #gestureDialog input, #gestureDialog select").filter(el => !el.disabled && !el.hidden);
       const first = controls[0], last = controls[controls.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
@@ -535,74 +586,93 @@
 
   // ---------------- мастер калибровки ----------------
   // шаги: 1 «ладонь» (отсчёт 3-2-1 → замер 3 с) → 2 «кулак» (так же) → 3 итог по каналам → «Сохранить» / «Повторить»
-  const WZ = { open: false, phase: "intro", countdown: 0, timer: null };
+  const WZ = { open: false, phase: "intro", countdown: 0, timer: null, epoch: 0 };
+  let wizardQueue = Promise.resolve();
+  // Закрытие во время задержанного POST обязано отменить и этот поздний старт.
+  function wizardAPI(path) {
+    const request = wizardQueue.then(() => api(path, {method:"POST"}));
+    wizardQueue = request.catch(() => {});
+    return request;
+  }
   const OPEN_POSE = { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 };
   const FIST_POSE = { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 };
   function openWizard() {
     if (!S || S.mode !== "values") return toast("Подключите источник значений АЦП для калибровки", true);
-    WZ.open = true; WZ.phase = "intro"; $("#wizard").hidden = false;
-    api("/api/calibration/wizard-cancel", { method: "POST" }).catch(() => {});
+    WZ.open = true; WZ.phase = "intro"; WZ.interrupted = false; WZ.sawCapture = false; $("#wizard").hidden = false;
+    wizardAPI("/api/calibration/wizard-cancel").catch(() => {});
     renderWizard();
   }
   function closeWizard() {
+    WZ.epoch++;
     clearInterval(WZ.timer); WZ.open = false; $("#wizard").hidden = true;
-    api("/api/calibration/wizard-cancel", { method: "POST" }).catch(() => {});
+    wizardAPI("/api/calibration/wizard-cancel").catch(() => {});
   }
   function startStep(target) {
+    const epoch = ++WZ.epoch;
+    WZ.interrupted = false; WZ.sawCapture = false;
     clearInterval(WZ.timer);
     WZ.phase = "count-" + target; WZ.countdown = 3;
-    if (S.source.kind === "mock") {                    // в демо «рука» сама принимает позу — мастер проверяется без перчатки
-      api("/api/mock", { method: "POST", body: { bends: Array(S.n_channels).fill(target === "fist" ? 1 : 0) } }).catch(() => {});
-    }
     renderWizard();
     WZ.timer = setInterval(async () => {
       WZ.countdown -= 1;
       if (WZ.countdown <= 0) {
         clearInterval(WZ.timer);
-        WZ.phase = "capture-" + target;
-        try { await api(`/api/calibration/wizard/${target}`, { method: "POST" }); }
-        catch (e) { toast(e.message, true); WZ.phase = "intro"; }
+        WZ.phase = "request-" + target;
+        try {
+          await wizardAPI(`/api/calibration/wizard/${target}`);
+          if (!WZ.open || epoch !== WZ.epoch) return;
+          WZ.phase = "capture-" + target; WZ.sawCapture = false;
+        }
+        catch (e) { if (WZ.open && epoch === WZ.epoch) { toast(e.message, true); WZ.phase = "intro"; } }
       }
       renderWizard();
     }, 1000);
   }
   function renderWizard() {
     if (!WZ.open || !S) return;
-    const w = S.wizard || { step: "idle" }, map = S.finger_map;
+    const w = S.wizard || { step: "idle" };
+    if (!S.source?.connected || (WZ.sawCapture && w.step === "idle" && !w.capturing)) {
+      clearInterval(WZ.timer); WZ.epoch++; WZ.phase = "intro"; WZ.sawCapture = false;
+      WZ.interrupted = true;
+    }
+    if (w.capturing) WZ.sawCapture = true;
     const fist = WZ.phase.endsWith("fist") || w.step === "open_done";
     if (WZ.phase.startsWith("capture") && !w.capturing) WZ.phase = w.step === "review" ? "review" : w.step === "open_done" ? "between" : WZ.phase;
     const review = w.step === "review";
     const step = review ? 3 : fist ? 2 : 1;
     $$(".wz-steps span").forEach((s) => s.classList.toggle("on", +s.dataset.step === step));
     $("#wzPose").hidden = review; $("#wzReview").hidden = !review;
-    $("#wzGo").hidden = review || WZ.phase.startsWith("count") || WZ.phase.startsWith("capture");
+    $("#wzGo").hidden = review || /^(count|capture|request)/.test(WZ.phase);
+    $("#wzGo").disabled = !S.source?.connected;
     $("#wzSave").hidden = $("#wzRetry").hidden = !review;
     if (!review) {
       wzHand.set(fist ? FIST_POSE : OPEN_POSE);
-      $("#wzTitle").textContent = fist ? "Сожмите кулак" : "Раскройте ладонь";
-      $("#wzSub").textContent = fist ? "Согните все пальцы с сенсорами до упора и держите 3 секунды, не шевелясь."
-        : "Выпрямите пальцы (ладонь расслаблена, пальцы прямые) и держите 3 секунды, не шевелясь.";
+      $("#wzTitle").textContent = fist ? "Сожмите пальцы в кулак и удерживайте 3 секунды" : "Выпрямите пальцы и удерживайте 3 секунды";
+      $("#wzSub").textContent = WZ.interrupted ? "Замеры сброшены: нет свежих данных. Повторите обе позы после восстановления связи."
+        : WZ.phase.startsWith("count") ? "Подготовка к позе. Измерение ещё не началось."
+        : "Примите позу. После подготовки начнётся отдельный трёхсекундный замер.";
       const capturing = WZ.phase.startsWith("capture") && w.capturing;
-      $("#wzCount").textContent = WZ.phase.startsWith("count") ? `через ${WZ.countdown}…` : capturing ? "держите…" : "";
+      $("#wzCount").textContent = WZ.phase.startsWith("count") ? `Подготовка: ${WZ.countdown}…` : capturing ? `Замер: ${Math.max(1, Math.ceil(3 * (1 - w.progress)))} с` : "";
       $("#wzBar").style.width = capturing ? `${Math.round((w.progress || 0) * 100)}%` : "0%";
       $("#wzGo").textContent = fist ? "Шаг 2: кулак" : "Начать";
       return;
     }
     const rows = w.summary || [];
-    const html = rows.map((r, i) => `<tr class="g-${r.grade}"><td>S${i + 1}</td><td>${fname(map[i] || "")}</td>
+    const html = rows.map((r, i) => `<tr class="g-${r.grade}"><td>S${i + 1}</td><td>${channelName(i)}</td>
       <td>${r.open ?? "—"}</td><td>${r.fist ?? "—"}</td><td>${r.span == null ? "—" : fmtDelta(r.span)}</td><td>${r.noise}</td>
       <td><span class="grade ${r.grade}">${r.grade_text}</span></td></tr>`).join("");
     if ($("#wzRows").innerHTML !== html) $("#wzRows").innerHTML = html;
     const bad = rows.filter((r) => r.grade === "flat" || r.grade === "no_data").length;
     const weak = rows.filter((r) => r.grade === "weak").length;
-    $("#wzHint").textContent = bad ? `Каналов без изменения: ${bad}. Проверьте сенсор и провод (у такого канала сгиб будет приблизительным). Можно сохранить остальные или повторить.`
+    $("#wzSave").disabled = rows.every(r => !["good", "weak"].includes(r.grade));
+    $("#wzHint").textContent = bad ? `Непригодных замеров: ${bad}. Их рабочая калибровка сохранится. Можно сохранить качественные каналы или повторить обе позы.`
       : weak ? "Слабый сигнал. Согните палец сильнее и повторите замер."
       : "Все каналы в порядке.";
   }
   $("#calWizardBtn").addEventListener("click", openWizard);
   $("#wzCancel").addEventListener("click", closeWizard);
   $("#wzGo").addEventListener("click", () => startStep(S.wizard && S.wizard.step === "open_done" ? "fist" : "open"));
-  $("#wzRetry").addEventListener("click", () => { api("/api/calibration/wizard-cancel", { method: "POST" }).catch(() => {}); WZ.phase = "intro"; startStep("open"); });
+  $("#wzRetry").addEventListener("click", () => { wizardAPI("/api/calibration/wizard-cancel").catch(() => {}); WZ.phase = "intro"; startStep("open"); });
   $("#wzSave").addEventListener("click", async () => {
     try { const r = await api("/api/calibration/wizard-save", { method: "POST" }); toast(`Калибровка сохранена: каналов ${r.valid_channels} из ${S.n_channels}`); closeWizard(); }
     catch (e) { toast(e.message, true); }
@@ -612,6 +682,14 @@
   function demoBits() { return (S.channels || []).map((c) => (c.bend >= 0.5 ? "1" : "0")).join(""); }
   function demoToggleFinger(finger) {
     if (!S || S.source.kind !== "mock") return;
+    if (isJoint()) {
+      const indices = S.joint_map.flatMap((c, i) => c?.finger === finger && i < S.n_channels ? [i] : []);
+      if (!indices.length) return;
+      const bends = S.channels.map(c => c.bend || 0), target = indices.every(i => bends[i] >= .5) ? 0 : 1;
+      indices.forEach(i => { bends[i] = target; });
+      api("/api/mock", {method:"POST", body:{bends}}).catch(e => toast(e.message, true));
+      return;
+    }
     const i = S.finger_map.indexOf(finger);
     if (i < 0 || i >= S.n_channels) return;
     const bits = [...demoBits()];
@@ -650,9 +728,22 @@
       if (t.matches("select[data-audio]")) {
         await api(`/api/gestures/${t.dataset.audio}`, {method:"PATCH", body:{audio:t.value || null}});
         t.blur();
+      } else if (t.matches("select[data-effect]")) {
+        await api(`/api/gestures/${t.dataset.effect}`, {method:"PATCH", body:{effect:t.value}}); t.blur();
+      } else if (t.id === "effectsEnabled") {
+        await api("/api/settings", {method:"POST", body:{effects_enabled:t.checked}});
+      } else if (t.id === "poseVersion") {
+        if (confirm("Изменить представление? Старые эталоны сохранятся, для нового профиля потребуется переобучение."))
+          await api("/api/settings", {method:"POST", body:{pose_version:t.value}});
       } else if (t.matches("select[data-ch]")) {
+        if (isJoint()) {
+          const map = [...S.joint_map], [finger, joint] = t.value.split(":");
+          map[+t.dataset.ch] = t.value ? {finger, joint:+joint} : null;
+          await api("/api/settings", {method:"POST", body:{joint_map:map}});
+          return;
+        }
         const map = [...S.finger_map];
-        map[+t.dataset.ch] = t.value;
+        map[+t.dataset.ch] = t.value || null;
         await api("/api/settings", { method: "POST", body: { finger_map: map } });
       } else if (t.id === "handSide") {
         await api("/api/settings", { method: "POST", body: { hand: t.value } });
@@ -813,10 +904,10 @@
   let protoTimer = null;
   function renderProtoChannels() {
     const sel = $("#protoCh"), n = S ? S.n_channels : 0;
-    const key = n + "|" + (S ? S.finger_map.join() : "");
+    const key = JSON.stringify([n, S?.finger_map, S?.joint_map, S?.pose_version]);
     if (sel.dataset.key === key) return;
     sel.dataset.key = key;
-    sel.innerHTML = Array.from({ length: n }, (_, i) => `<option value="${i}">S${i + 1} · ${fname(S.finger_map[i])}</option>`).join("") +
+    sel.innerHTML = Array.from({ length: n }, (_, i) => `<option value="${i}">S${i + 1} · ${channelName(i)}</option>`).join("") +
       (n > 1 ? `<option value="all">все пальцы вместе</option>` : "");
   }
   async function protoStop(save) {
@@ -875,12 +966,17 @@
   });
   $("#chartPause").addEventListener("click", (e) => { chart.paused = !chart.paused; e.target.textContent = chart.paused ? "Продолжить" : "Пауза"; });
 
-  // клавиши: 1..5 — согнуть/разогнуть палец канала в демо, стрелки — кисть, Esc — закрыть мастер
+  // Клавиши 1..6 управляют отдельными каналами суставного демо, стрелки — кистью.
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && WZ.open) return closeWizard();
     if (!S || S.source.kind !== "mock" || WZ.open || gestureDialog || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
     const k = parseInt(e.key, 10);
-    if (k >= 1 && k <= S.n_channels) demoToggleFinger(S.finger_map[k - 1]);
+    if (k >= 1 && k <= S.n_channels) {
+      if (isJoint()) {
+        const bends = S.channels.map(c => c.bend || 0); bends[k - 1] = bends[k - 1] >= .5 ? 0 : 1;
+        api("/api/mock", {method:"POST", body:{bends}}).catch(err => toast(err.message, true));
+      } else demoToggleFinger(S.finger_map[k - 1]);
+    }
     const arrows = { ArrowLeft: ["rollSlider", -15], ArrowRight: ["rollSlider", 15], ArrowUp: ["pitchSlider", 15], ArrowDown: ["pitchSlider", -15] };
     if (arrows[e.key] && !["#gestures", "#signals", "#settings"].includes(location.hash)) {
       e.preventDefault();
