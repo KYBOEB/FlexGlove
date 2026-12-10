@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
@@ -29,7 +30,7 @@ def main():
     parser.add_argument("--browser")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    errors, checks, requests, snapshots = [], [], [], []
+    errors, checks, requests, snapshots, timing = [], [], [], [], []
     gate = {"mode": "normal", "pending": None, "hold_ws": False, "socket": None}
     with tempfile.TemporaryDirectory(prefix="flexglove-attempts-") as temp, sync_playwright() as pw:
         db = Path(temp) / "test.db"
@@ -66,7 +67,20 @@ def main():
                 if mode == "before":
                     gate["pending"] = (route, None)
                 elif mode == "after":
-                    gate["pending"] = (route, route.fetch())
+                    accepted_at = time.monotonic()
+                    response = route.fetch()
+                    gate["pending"] = (route, response)
+                    close_box = gate.pop("cancel_on_start", None)
+                    if close_box:
+                        assert response.json()["training"]["attempt_id"] == requests[-1]["attempt_id"]
+                        # Locator.click может ждать два GPU-кадра дольше всей секундной записи.
+                        # Координаты неподвижной кнопки сняты ДО старта; отправляем настоящий
+                        # mouse click сразу после принятого POST, без RAF-ожидания и повторов.
+                        point = {"x":close_box["x"]+close_box["width"]/2,
+                                 "y":close_box["y"]+close_box["height"]/2}
+                        timing.append({"case":"cancel_after_accept", "attempt_id":requests[-1]["attempt_id"],
+                                       "accepted_elapsed_s":time.monotonic()-accepted_at, "click":point})
+                        page.mouse.click(**point)
                 elif mode == "error":
                     route.fulfill(status=409, json={"detail": "QA: ошибка старта",
                                                    "attempt_id": requests[-1]["attempt_id"]})
@@ -195,15 +209,17 @@ def main():
 
             open_dialog([.3] * 5)
             gate["mode"] = "after"
-            cancelled = click_train()
+            gate["cancel_on_start"] = page.locator("#gestureClose").bounding_box()
             with page.expect_response(lambda r: r.url.endswith('/api/gestures/cancel')):
-                page.locator("#gestureClose").click()
+                page.locator("#gestureTrain").click()
+            cancelled = requests[-1]["attempt_id"]
             page.locator("#gestureDialog").wait_for(state="hidden")
             page.wait_for_timeout(1200)
             gs = preview.state(page)["gesture_system"]
             assert gs["training"] is None and len(gs["templates"]) == 3
             assert gs["training_result"]["attempt_id"] == cancelled
             assert gs["training_result"]["status"] == "error"
+            assert gs["training_result"]["message"] == "Обучение отменено"
             release()
             page.locator("#gestureDialog").wait_for(state="hidden")
             checks.append("cancel_during_delayed_response_prevents_save")
@@ -230,7 +246,9 @@ def main():
             if sys.exc_info()[0] and 'page' in locals():
                 page.screenshot(path=str(OUT / "failure.png"), full_page=True)
             (OUT / "attempts.json").write_text(json.dumps({"checks": checks, "page_errors": errors,
-                "requests": requests, "dialog": page.evaluate("window.__qaDialog?.()") if 'page' in locals() else None},
+                "requests": requests, "timing":timing,
+                "server_state":preview.state(page)["gesture_system"] if 'page' in locals() else None,
+                "dialog": page.evaluate("window.__qaDialog?.()") if 'page' in locals() else None},
                 ensure_ascii=False, indent=2), encoding="utf-8")
             if browser:
                 browser.close()
