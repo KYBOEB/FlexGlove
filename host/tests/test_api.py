@@ -5,6 +5,7 @@ import serial
 from fastapi.testclient import TestClient
 
 from flexglove.app import create_app
+from flexglove.storage import Storage
 
 
 def wait(c, cond, timeout=3.0):
@@ -18,6 +19,9 @@ def wait(c, cond, timeout=3.0):
 
 
 def test_demo_flow(tmp_path):
+    with_legacy = Storage(tmp_path / "t.db")
+    with_legacy.put("pose_version", "finger-bend-v1")
+    with_legacy.close()
     app = create_app(tmp_path / "t.db", demo=True)
     with TestClient(app) as c:
         assert c.get("/api/ping").json()["app"] == "flexglove"
@@ -101,6 +105,9 @@ def test_replay_and_recording(tmp_path):
 
 
 def test_channel_roles_api(tmp_path):
+    with_legacy = Storage(tmp_path / "t.db")
+    with_legacy.put("pose_version", "finger-bend-v1")
+    with_legacy.close()
     app = create_app(tmp_path / "t.db", demo=True)
     with TestClient(app) as c:
         wait(c, lambda s: s["n_channels"] == 5)

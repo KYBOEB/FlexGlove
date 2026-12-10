@@ -3,11 +3,10 @@
    - «bend» (по умолчанию): сгиб 0–100 % с ОДНОЙ фиксированной шкалой для всех полос. Без автомасштаба: прежний
      автомасштаб растягивал шум покоя (± 3 ед.) на всю высоту полосы — линии выглядели «кривыми»;
    - «raw»: значения АЦП (после фильтра — яркая линия, до фильтра — светлая). Шкала — от уровня «ладонь» до «кулак»
-     с запасом 15 %; без калибровки — фактический диапазон окна, но не уже MIN_RAW_SPAN единиц (шум остаётся мелким).
+     с запасом 15 %; без валидной калибровки — фиксированные 0…4095 единиц АЦП.
    Подписи: деления шкалы с единицами слева, время снизу, справа — палец и текущее значение. */
 (function () {
   const COLORS = ["#3b6fd8", "#e07a1f", "#2a9d5b", "#b4489a", "#c43d3d", "#6a5acd", "#1f8a9e", "#8a6d1f"];
-  const MIN_RAW_SPAN = 200;     // ед. АЦП
   const CAL_MARGIN = 0.15;
 
   class LaneChart {
@@ -46,16 +45,12 @@
     /** Диапазон шкалы полосы i в режиме «сырые АЦП». */
     rawRange(i, pts) {
       const c = this.cal[i] || {};
-      if (c.open != null && c.fist != null && Math.abs(c.fist - c.open) >= 1) {
+      if (c.open != null && c.fist != null && c.valid !== false && Math.abs(c.fist - c.open) >= 15) {
         const lo = Math.min(c.open, c.fist), hi = Math.max(c.open, c.fist), m = (hi - lo) * CAL_MARGIN;
         return [lo - m, hi + m];
       }
-      let lo = Infinity, hi = -Infinity;
-      for (const p of pts) for (const v of [p.filt[i], this.showRaw ? p.raw[i] : null]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      if (!isFinite(lo)) return [0, MIN_RAW_SPAN];
-      if (hi - lo < MIN_RAW_SPAN) { const mid = (hi + lo) / 2; lo = mid - MIN_RAW_SPAN / 2; hi = mid + MIN_RAW_SPAN / 2; }
-      const pad = (hi - lo) * 0.08;
-      return [lo - pad, hi + pad];
+      // Без валидных уровней — фиксированная шкала 12-битного АЦП ESP32, без растяжения шума.
+      return [0, 4095];
     }
 
     draw() {

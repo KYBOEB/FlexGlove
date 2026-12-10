@@ -23,6 +23,7 @@ async function mod(filename) {
 }
 const entry=await mod(path.join(web,'hand3d.js')); await entry.evaluate();
 const {Hand3D}=entry.namespace;
+const {independentAngles}=cache.get(path.join(web,'handpose.js')).namespace;
 const T=cache.get(path.join(web,'vendor/three/three.module.min.js')).namespace;
 const {GLTFLoader}=cache.get(path.join(web,'vendor/three/addons/loaders/GLTFLoader.js')).namespace;
 let count=0;
@@ -42,6 +43,35 @@ for(const hand of ['right','left']) for(const kind of ['gltf','primitive']) {
  } else model=h._buildPrimitive();
  h._useModel(model);
  const fixed=h.handGroup.position.clone();
+ // Изоляция всех девяти возможных назначений на обеих руках и обеих моделях.
+ // glTF хранит кости соседями: восстанавливаем локальное преобразование через inverse(parent)*child.
+ const localJoints=f=> {
+  h.scene.updateMatrixWorld(true);
+  if(kind==='primitive') return model.fingers[f].joints.map(j=>j.matrix.clone());
+  const b=model.chains[f].bones, offset=f==='thumb'?0:1;
+  return [0,1,2].map(j=> {
+   const i=j+offset;
+   return i ? b[i-1].matrix.clone().invert().multiply(b[i].matrix) : b[i].matrix.clone();
+  });
+ };
+ const worldTip=f=>kind==='gltf'?model.chains[f].bones.at(-1).getWorldPosition(new T.Vector3()):
+   model.fingers[f].meshes.at(-1).getWorldPosition(new T.Vector3());
+ const err=(a,b)=>Math.max(...a.elements.map((x,i)=>Math.abs(x-b.elements[i])));
+ for(const f of ['thumb','index','middle']) for(const joint of [1,2,3]) {
+  const base={1:.2,2:.3,3:.4};
+  for(const other of ['thumb','index','middle']) h._poseFinger(other,0,independentAngles(other,base));
+  const before=localJoints(f), other=f==='index'?'middle':'index', otherBefore=localJoints(other);
+  const tipBefore=worldTip(f), palmBefore=h.handGroup.position.clone();
+  h._poseFinger(f,0,independentAngles(f,{...base,[joint]:.8}));
+  const after=localJoints(f);
+  for(let i=0;i<3;i++) {
+   if(i===joint-1) assert.ok(err(before[i],after[i])>.05,`${hand}/${kind}/${f}/${joint}: сустав не изменился`);
+   else assert.ok(err(before[i],after[i])<1e-10,`${hand}/${kind}/${f}/${joint}: изменился соседний сустав ${i+1}, ошибка ${err(before[i],after[i])}`);
+  }
+  localJoints(other).forEach((m,i)=>assert.ok(err(m,otherBefore[i])<1e-10));
+  assert.ok(worldTip(f).distanceTo(tipBefore)>.01,`${hand}/${kind}/${f}/${joint}: потомок не переместился`);
+  assert.ok(h.handGroup.position.equals(palmBefore));
+ }
  for(const bend of [0,.5,1]) for(const axis of ['x','y','z']) for(const angle of [0,.7,1.7,-2.5]) {
   h.pivot.quaternion.setFromAxisAngle(new T.Vector3(axis==='x'?1:0,axis==='y'?1:0,axis==='z'?1:0),angle);
   for(const finger of h.sensed) h._poseFinger(finger,bend);
@@ -82,6 +112,13 @@ for(const hand of ['right','left']) for(const kind of ['gltf','primitive']) {
   assert.equal(model.boneGhost.value[model.boneIndex['ring-finger-phalanx-proximal']],0);
  }
  assert.equal(h.scene.children.filter(o=>o.isMesh).length,0);
+ // Сохранённый суставный эталон берётся из контекста, а не из live-позы или legacy-кривой.
+ const saved={context:{pose_version:'joints-v1',hand,channels:[{finger:'index',joint:2},{finger:'thumb',joint:1}]},reference:[.7,.4]};
+ await h.snapshot(saved);
+ assert.equal(h.angleCurrent.index.proximal,0); assert.equal(h.angleCurrent.index.intermediate,70);
+ assert.equal(h.angleCurrent.index.distal,0); assert.equal(h.angleCurrent.thumb.metacarpalAcross,14);
+ assert.equal(h.angleCurrent.thumb.metacarpalOppose,0); assert.equal(h.angleCurrent.thumb.proximal,0);
+ assert.equal(h.angleCurrent.thumb.distal,0);
 }
 // Направление главного вида сохраняется; расстояние и проекция принадлежат маленькому окну.
 const preview=Object.create(Hand3D.prototype);

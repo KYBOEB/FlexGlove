@@ -51,7 +51,7 @@
         <span class="demo-sl"><label for="rollSlider">крен</label><input type="range" id="rollSlider" min="-170" max="170" value="0"><b id="rollVal">0°</b></span>
         <span class="demo-sl"><label for="yawSlider">поворот</label><input type="range" id="yawSlider" min="-90" max="90" value="0"><b id="yawVal">0°</b></span>
         <span class="demo-sl"><label for="gripSlider">сжатие</label><input type="range" id="gripSlider" min="0" max="100" value="0"></span>
-        <span class="muted small">1–5: пальцы; стрелки: кисть</span>
+        <span class="muted small">1–6: каналы; стрелки: кисть</span>
       </div>
     </div>
 
@@ -79,6 +79,13 @@
   <section id="tab-gestures" class="page" hidden>
       <div class="card wide" id="gestureSettings">
         <div class="row between"><h2>Жесты</h2><button id="createGesture">Создать жест</button></div>
+        <p class="hint">Обучите три позы на своей перчатке. Измеряется сгиб указательного и среднего; разведение и остальные пальцы не измеряются.</p>
+        <div class="row" id="suggestedGestures">
+          <button class="ghost small" data-pose="attention">Внимание · указательный прямой, средний согнут 👆 💡</button>
+          <button class="ghost small" data-pose="talk">Говорим · оба прямые ✌️ 💬</button>
+          <button class="ghost small" data-pose="together">Вместе · оба согнуты ✊ ✨</button>
+        </div>
+        <label><input type="checkbox" id="effectsEnabled" checked> Эффекты распознанных жестов</label>
         <div id="trainingStatus" role="status"></div>
         <button id="cancelTraining" class="ghost small" hidden>Отменить обучение</button>
         <p class="hint" id="audioFolder"></p>
@@ -213,7 +220,7 @@
         <div class="src-panel" data-panel="mock" hidden>
 
           <div class="row">
-            <label for="mockN">Сенсоры</label><select id="mockN"><option value="2">2 сенсора (прототип)</option><option value="5" selected>5 сенсоров</option></select>
+            <label for="mockN">Сенсоры</label><select id="mockN"><option value="2">2 сенсора (прототип)</option><option value="5">5 сенсоров</option><option value="6" selected>6 сенсоров · суставы</option></select>
             <button id="mockStart">Включить демо</button>
           </div>
         </div>
@@ -240,9 +247,15 @@
 
       <div class="card">
         <h2>Каналы и пальцы</h2>
+        <div class="row"><label for="poseVersion">Представление</label><select id="poseVersion">
+          <option value="joints-v1">Шесть сенсоров · независимые суставы</option>
+          <option value="finger-bend-v1">Прежнее · сгиб целого пальца</option>
+        </select></div>
+        <p id="profileHint" class="hint"></p>
         <div class="hand-wrap"><svg id="handSettings" class="hand"></svg></div>
-        <p class="hint">Укажите, какой палец измеряет каждый канал. Жесты используют только измеренные каналы.
-          После изменения соответствия потребуется повторное обучение.</p>
+        <p class="hint">Номера от ладони: указательный/средний — 1 основание (MCP), 2 средний сустав (PIP), 3 возле ногтя (DIP).
+          Большой — 1 основание CMC, 2 MCP, 3 IP. CMC управляет одной степенью сгиба к ладони, без оппозиции и изменения MCP/IP.
+          Неназначенные суставы показаны в исходной позе, это не измерение. После смены назначения обучите жесты заново.</p>
         <div id="fingerMap" class="finger-map"></div>
         <div class="row"><label for="handSide">Рука</label>
           <select id="handSide"><option value="right">правая</option><option value="left">левая</option></select></div>
@@ -263,6 +276,7 @@
     <h2 id="gestureDialogTitle">Создать жест</h2>
     <label for="gestureName">Название жеста</label>
     <input id="gestureName" maxlength="80" autocomplete="off">
+    <label for="gestureEffect">Эффект при распознавании</label><select id="gestureEffect"></select>
     <div class="gesture-preview" id="gesturePreview"></div>
     <img class="gesture-preview" id="gestureSaved" alt="Сохранённый эталон жеста" hidden>
     <p class="hint" id="gesturePreviewHint">Покажите позу и держите её неподвижно около секунды. Светлые пальцы — без сенсоров.</p>
@@ -305,6 +319,7 @@
 </div>
 
 <div class="toast" id="toast" hidden></div>
+<div id="gestureEffects" aria-hidden="true"></div>
 <div class="proto" id="proto" hidden>
   <div class="proto-box">
     <div class="small muted" id="protoStep"></div>
@@ -316,6 +331,7 @@
 </div>
 <script src="/static/hand.js?v=__V__"></script>
 <script src="/static/chart.js?v=__V__"></script>
+<script src="/static/effects.js?v=__V__"></script>
 <script src="/static/app.js?v=__V__"></script>
 <script type="module" src="/static/hand3d.js?v=__V__"></script>
 </body>

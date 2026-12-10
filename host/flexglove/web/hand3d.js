@@ -27,7 +27,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { FINGERS, NEUTRAL_BEND, jointAngles } from "flexglove/handpose";
+import { FINGERS, NEUTRAL_BEND, jointAngles, independentAngles } from "flexglove/handpose";
 
 const TAU_S = 0.05;
 const VERSION = new URL(import.meta.url).search;            // ?v=0.6.0 — та же версия для файлов модели
@@ -72,6 +72,11 @@ function disposeTree(root, keepMaterial = null) {
 // Только эталон и его собственное соответствие каналов. IMU и текущие настройки не участвуют.
 export function templatePose(template) {
   const channels = template.context.channels;
+  if (template.context.pose_version === "joints-v1") {
+    const joints = {};
+    channels.forEach((c, i) => { if (c.joint && c.finger) (joints[c.finger] ||= {})[c.joint] = template.reference[i]; });
+    return {hand: template.context.hand, q: null, joints, sensed: new Set(channels.map(c => c.finger))};
+  }
   return { hand: template.context.hand, q: null,
     sensed: new Set(channels.map(c => c.finger)),
     bends: Object.fromEntries(channels.map((c, i) => [c.finger, template.reference[i]])) };
@@ -128,6 +133,8 @@ class Hand3D {
     this.qCurrent = new THREE.Quaternion();
     this.bendTarget = Object.fromEntries(FINGERS.map((f) => [f, NEUTRAL_BEND]));
     this.bendCurrent = { ...this.bendTarget };
+    this.angleTarget = null;
+    this.angleCurrent = Object.fromEntries(FINGERS.map(f => [f, jointAngles(f, NEUTRAL_BEND)]));
     this.sensed = new Set(FINGERS);
     this.hand = null;
     this.model = null;                         // {root, bones, chains, ghost uniforms} или запасная рука
@@ -284,10 +291,10 @@ class Hand3D {
   }
 
   // поза пальца: сгиб 0..1 → углы суставов (handpose.js) → кости
-  _poseFinger(finger, bend) {
+  _poseFinger(finger, bend, angles = null) {
     const m = this.model;
     if (!m) return;
-    const a = jointAngles(finger, bend);
+    const a = angles || jointAngles(finger, bend);
     if (m.kind !== "gltf") return m.pose(finger, a);
     const { bones, rel } = m.chains[finger];
     const turns = finger === "thumb"
@@ -303,6 +310,10 @@ class Hand3D {
       if (i === 0) P.copy(rel[0]); else P.multiply(rel[i]);
       if (turns[i]) P.multiply(R.makeRotationFromQuaternion(turns[i]));
       P.decompose(bones[i].position, bones[i].quaternion, bones[i].scale);
+      // В суставном профиле сохраняем точное произведение локальных матриц.
+      // Повторная сборка из TRS вносила зависимость соседнего сустава от масштаба glTF.
+      bones[i].matrixAutoUpdate = !angles;
+      if (angles) bones[i].matrix.copy(P);
     }
   }
 
@@ -366,7 +377,7 @@ class Hand3D {
 
   /** q — ориентация руки в мире [w, x, y, z] (ядро: orientation.q_world) или null — исходная поза «пальцы вверх»;
       bends — {палец: 0..1}; sensed — множество пальцев с сенсором; hand — "right" | "left". */
-  setTarget({ q, bends, sensed, hand }) {
+  setTarget({ q, bends, joints, sensed, hand }) {
     if (hand) this.setHand(hand);
     this._setWorldQuat(q || Q_DEFAULT_WORLD);
     if (sensed) {
@@ -375,6 +386,7 @@ class Hand3D {
       if (changed) this._applyGhost();
     }
     for (const f of FINGERS) this.bendTarget[f] = this.sensed.has(f) ? Math.min(1, Math.max(0, bends?.[f] ?? 0)) : NEUTRAL_BEND;
+    this.angleTarget = joints ? Object.fromEntries(FINGERS.map(f => [f, independentAngles(f, joints[f])])) : null;
   }
 
   /** «Вид по умолчанию»: камера сверху-сбоку на расстоянии кадрирования (вращение мышью сбрасывается). */
@@ -458,12 +470,17 @@ class Hand3D {
     this.pivot.quaternion.copy(this.qCurrent);
     for (const f of FINGERS) {
       this.bendCurrent[f] += (this.bendTarget[f] - this.bendCurrent[f]) * k;
-      this._poseFinger(f, this.bendCurrent[f]);
+      const target = this.angleTarget?.[f] || jointAngles(f, this.bendCurrent[f]);
+      for (const key of Object.keys(target)) this.angleCurrent[f][key] += (target[key] - this.angleCurrent[f][key]) * k;
+      this._poseFinger(f, this.bendCurrent[f], this.angleTarget ? this.angleCurrent[f] : null);
     }
     if (this.mirror && this.mirror.hand === this.hand) {
       this.qCurrent.copy(this.mirror.qCurrent);
       this.pivot.quaternion.copy(this.qCurrent);
-      for (const f of FINGERS) this._poseFinger(f, this.bendCurrent[f] = this.mirror.bendCurrent[f]);
+      for (const f of FINGERS) {
+        this.angleCurrent[f] = {...this.mirror.angleCurrent[f]};
+        this._poseFinger(f, this.bendCurrent[f] = this.mirror.bendCurrent[f], this.mirror.angleTarget ? this.angleCurrent[f] : null);
+      }
       this.syncView(this.mirror);
     }
     this.controls.update();
@@ -472,12 +489,17 @@ class Hand3D {
 
   /** Без интерполяции: снимок должен совпадать с медианой сохранённого эталона. */
   async snapshot(template) {
+    this.angleCurrent ||= {};
     this.setTarget(templatePose(template));
     await this.ready;
     if (this.disposed) return null;
     this.qCurrent.copy(this.qTarget);
     this.pivot.quaternion.copy(this.qCurrent);
-    for (const f of FINGERS) this._poseFinger(f, this.bendCurrent[f] = this.bendTarget[f]);
+    for (const f of FINGERS) {
+      const angles = this.angleTarget?.[f];
+      this.angleCurrent[f] = {...(angles || jointAngles(f, this.bendTarget[f]))};
+      this._poseFinger(f, this.bendCurrent[f] = this.bendTarget[f], angles);
+    }
     this.resetView();
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL("image/png");

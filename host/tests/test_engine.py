@@ -35,6 +35,7 @@ def test_five_value_streams_to_combo():
 
 def test_tagged_streams_are_ordered_by_tag():
     e = make()
+    e.set_settings(pose_version="finger-bend-v1")  # прежнее уплотнение встреченных меток
     for tag in (5, 3, 1, 4, 2):
         e.on_raw(f"S{tag}:{200 + tag}".encode())
     assert len(e.channels) == 5
@@ -43,6 +44,7 @@ def test_tagged_streams_are_ordered_by_tag():
 
 def test_separate_characteristics_become_channels():
     e = make()
+    e.set_settings(pose_version="finger-bend-v1")
     e.on_raw(b"213", tag=0)
     e.on_raw(b"300", tag=1)
     assert [c.raw for c in e.channels] == [213, 300]

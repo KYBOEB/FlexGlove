@@ -10,8 +10,8 @@
 - размах = кулак − ладонь (может быть отрицательным: у части сенсоров при сгибе АЦП падает).
 
 Оценка канала:
-- «не меняется — проверьте сенсор» (flat): |размах| < MIN_CAL_SPAN (15 ед. ≈ 5 СКО шума) — калибровка
-  такого канала недействительна, сгиб будет считаться по автокалибровке;
+- «не меняется — проверьте сенсор» (flat): |размах| < MIN_CAL_SPAN (15 ед. ≈ 5 СКО шума) — замер
+  такого канала не заменяет сохранённые рабочие уровни;
 - «слабый сигнал» (weak): |размах| < max(WEAK_SPAN, WEAK_SNR · шум) — работает, но сгиб будет шумным;
 - «хорошо» (good) — иначе.
 """
@@ -56,9 +56,19 @@ class _Capture:
         self.target, self.started, self.duration = target, started, duration
         self.raw: list[list[float]] = [[] for _ in range(n)]
         self.filtered: list[list[float]] = [[] for _ in range(n)]
+        self.times: list[list[float]] = [[] for _ in range(n)]
+        self.broken = [False] * n
 
-    def add(self, i: int, raw: float | None, filtered: float | None) -> None:
+    def add(self, i: int, raw: float | None, filtered: float | None, now: float) -> None:
+        if not self.started < now <= self.started + self.duration + 1e-9:
+            return
         if i < len(self.raw):
+            times = self.times[i]
+            if times and now <= times[-1]:
+                return
+            if now - (times[-1] if times else self.started) > .15:
+                self.broken[i] = True
+            times.append(now)
             if raw is not None:
                 self.raw[i].append(raw)
             if filtered is not None:
@@ -69,8 +79,10 @@ class _Capture:
 
     def result(self) -> list[dict]:
         out = []
-        for raw, flt in zip(self.raw, self.filtered):
-            ok = len(flt) >= MIN_SAMPLES
+        for i, (raw, flt, times) in enumerate(zip(self.raw, self.filtered, self.times)):
+            ok = (len(flt) >= MIN_SAMPLES and not self.broken[i] and times
+                  and times[-1] - times[0] >= self.duration * .85
+                  and self.started + self.duration - times[-1] <= .15)
             out.append({"level": statistics.median(flt) if ok else None, "noise": robust_std(raw), "n": len(flt)})
         return out
 
@@ -102,9 +114,9 @@ class CalibrationWizard:
     def capturing(self) -> str | None:
         return self.capture.target if self.capture else None
 
-    def add(self, i: int, raw: float | None, filtered: float | None) -> None:
+    def add(self, i: int, raw: float | None, filtered: float | None, now: float) -> None:
         if self.capture is not None:
-            self.capture.add(i, raw, filtered)
+            self.capture.add(i, raw, filtered, now)
 
     def update(self, now: float) -> bool:
         """Закончить замер, если вышло время. True — состояние изменилось."""

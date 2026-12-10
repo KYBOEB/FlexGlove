@@ -75,7 +75,10 @@ class RoleModel(BaseModel):
 
 
 class SettingsRequest(BaseModel):
-    finger_map: list[str] | None = None
+    finger_map: list[str | None] | None = None
+    joint_map: list[dict | None] | None = None
+    pose_version: Literal["joints-v1", "finger-bend-v1"] | None = None
+    effects_enabled: bool | None = None
     debounce_ms: int | None = Field(default=None, ge=0, le=2000)
     channel_roles: list[RoleModel] | None = Field(default=None, max_length=8)
     imu_mount: str | None = None
@@ -100,11 +103,13 @@ class MockRequest(BaseModel):
 class TrainGestureRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     template_id: str | None = None
+    effect: Literal["none", "attention", "talk", "together"] | None = None
 
 
 class EditGestureRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     audio: str | None = None
+    effect: Literal["none", "attention", "talk", "together"] | None = None
 
 
 class AppState:
@@ -174,7 +179,7 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
     async def lifespan(_app: FastAPI):
         engine.start()
         if demo:
-            await state.connect(ConnectRequest(kind="mock"))
+            await state.connect(ConnectRequest(kind="mock", n_channels=6 if engine.pose_version == "joints-v1" else 5))
         yield
         await state.disconnect()
         await engine.stop()
@@ -216,7 +221,7 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
     @app.post("/api/gestures/train")
     async def train_gesture(req: TrainGestureRequest):
         try:
-            engine.train_gesture(req.name, req.template_id)
+            engine.train_gesture(req.name, req.template_id, req.effect)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         return engine.gestures.snapshot(engine.clock())
@@ -230,7 +235,7 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
     async def edit_gesture(gesture_id: str, req: EditGestureRequest):
         try:
             return engine.edit_gesture(gesture_id, name=req.name, audio=req.audio,
-                                       assign_audio="audio" in req.model_fields_set)
+                                       assign_audio="audio" in req.model_fields_set, effect=req.effect)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -379,14 +384,17 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
 
     @app.post("/api/settings")
     async def settings(req: SettingsRequest):
-        if req.finger_map is not None and any(f not in FINGERS for f in req.finger_map):
+        if req.finger_map is not None and any(f is not None and f not in FINGERS for f in req.finger_map):
             raise HTTPException(400, "Неизвестный палец")
         roles = [r.model_dump() for r in req.channel_roles] if req.channel_roles is not None else None
         try:
-            engine.set_settings(req.finger_map, req.debounce_ms, roles, req.imu_mount, req.hand)
+            engine.set_settings(req.finger_map, req.debounce_ms, roles, req.imu_mount, req.hand,
+                                req.joint_map, req.pose_version, req.effects_enabled)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {"finger_map": engine.finger_map, "debounce_ms": engine.debounce_ms,
+                "joint_map": engine.joint_map, "pose_version": engine.pose_version,
+                "effects_enabled": engine.effects_enabled,
                 "channel_roles": [r.as_dict() for r in engine.roles()],
                 "imu_mount": engine.imu_tracker.mount, "hand": engine.hand}
 

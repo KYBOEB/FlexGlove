@@ -26,9 +26,10 @@ from .parser import IMU_FIELDS, Frame, SerialFormat, describe_raw, parse_message
 from .dsp import presets
 from .dsp.segmentation import HandSegmenter
 from .imu import DEFAULT_MOUNT, MOUNT_PRESETS, ImuTracker
-from .processing import CalibrationCapture, ChannelProcessor
+from .processing import CalibrationCapture, ChannelProcessor, MIN_CAL_SPAN
 from .recording import Recorder
 from .storage import Storage
+from .sensor_profile import DEFAULT_JOINT_MAP, JOINT_VERSION, LEGACY_VERSION, EFFECTS, validate_joint_map
 from .sources.mock import REST, BEND_DELTA
 
 FINGERS = ["thumb", "index", "middle", "ring", "pinky"]
@@ -50,6 +51,12 @@ class Engine:
         self._gesture_context = None
         self._gesture_input_ok = False
         self.finger_map: list[str] = storage.get("finger_map", DEFAULT_FINGER_MAP)
+        existing = storage.get("finger_map") is not None or storage.get("calibration") is not None or bool(self.gestures.templates)
+        self.pose_version = storage.get("pose_version", LEGACY_VERSION if existing else JOINT_VERSION)
+        if storage.get("pose_version") is None:
+            storage.put("pose_version", self.pose_version)
+        self.joint_map = validate_joint_map(storage.get("joint_map", DEFAULT_JOINT_MAP))
+        self.effects_enabled = storage.get("effects_enabled", True)
         if len(self.finger_map) < 5:  # настройки этапа 0 хранили 2 пальца
             self.finger_map = (self.finger_map + [f for f in DEFAULT_FINGER_MAP if f not in self.finger_map])[:5]
         self.debounce_ms: int = storage.get("debounce_ms", DEFAULT_DEBOUNCE_MS)
@@ -161,6 +168,11 @@ class Engine:
         return True
 
     def _on_frame(self, frame: Frame, now: float) -> None:
+        if self.wizard.capture or self.wizard.step != "idle":
+            if (self._channel_layout is not None and self._channel_layout != frame.kind
+                    or frame.kind == "values" and frame.n != len(self.channels)
+                    or any(ch.count and now - ch.last_update > .15 for ch in self.channels)):
+                self.wizard.reset()
         self.last_format = frame.fmt
         self.last_data_time = now
         if frame.kind in ("values", "tagged"):
@@ -181,6 +193,17 @@ class Engine:
                 self._ensure_channels(frame.n)
                 for i, v in enumerate(frame.values or ()):
                     self._update_channel(i, v, now)
+            elif self.pose_version == JOINT_VERSION:
+                # В новом профиле S2 остаётся вторым слотом, даже если S1 ещё не прислал данные.
+                # BLE-характеристики нумеруются с нуля, текстовые S1–S6 — с единицы.
+                expected_tags = list(range(6)) if frame.fmt.endswith("+char") else list(range(1, 7))
+                if self.tag_order != expected_tags:
+                    self.channels = []
+                    self.tag_order = expected_tags
+                self._ensure_channels(6)
+                for tag, v in frame.tags.items():
+                    if tag in self.tag_order:
+                        self._update_channel(self.tag_order.index(tag), v, now)
             else:
                 for tag, v in frame.tags.items():
                     if tag not in self.tag_order and len(self.tag_order) < MAX_CHANNELS:
@@ -236,9 +259,9 @@ class Engine:
         ch = self.channels[i]
         ch.update(value, now)
         if self.capture is not None and ch.filtered is not None:
-            self.capture.add(i, ch.filtered)
+            self.capture.add(i, ch.filtered, now)
         if self.wizard.capture is not None:
-            self.wizard.add(i, ch.raw, ch.filtered)
+            self.wizard.add(i, ch.raw, ch.filtered, now)
 
     def _set_bits(self, bits: tuple[int, ...], now: float) -> None:
         if bits != self.bits:
@@ -308,6 +331,10 @@ class Engine:
         if abs(self.controller.rot_command - before_rot) > 1e-3:
             self._dirty = True
         # 3. калибровка
+        if (self.wizard.step != "idle" or self.wizard.capture) and (not link_ok or
+                any(ch.count and now - ch.last_update > .15 for ch in self.channels)):
+            self.wizard.reset()
+            self._event("calibration", "Замеры сброшены: разрыв потока. Повторите обе позы", source="system")
         if self.capture is not None and self.capture.done(now):
             self._finish_calibration()
         if self.wizard.update(now):
@@ -328,15 +355,27 @@ class Engine:
              "calibration": {"open": ch.cal.open, "fist": ch.cal.fist}}
             for i, ch in enumerate(self.channels)], "hand": self.hand,
             "pipeline": self.pipeline_config, "normalization": "fixed-linear-v1"}
+        selected = list(range(len(self.channels)))
+        if self.pose_version == JOINT_VERSION:
+            selected = [i for i, target in enumerate(self.joint_map) if target is not None]
+            context["pose_version"] = JOINT_VERSION
+            context["channels"] = [
+                {"id": f"tag:{self.tag_order[i]}" if i < len(self.tag_order) else f"slot:{i}",
+                 **self.joint_map[i], "calibration": {"open": self.channels[i].cal.open,
+                                                      "fist": self.channels[i].cal.fist}}
+                for i in selected if i < len(self.channels)]
         if not self.source_info.get("connected") or self.mode != "values" or not self.channels:
             return None, context, None, "Нужен подключённый источник непрерывных значений АЦП"
         if self.capture or self.wizard.capture or self.wizard.step != "idle" or self.imu_tracker.capture is not None:
             return None, context, None, "Во время калибровки распознавание и обучение запрещены"
-        if not all(ch.cal.valid for ch in self.channels):
+        if not selected or any(i >= len(self.channels) for i in selected):
+            return None, context, None, "Нет данных назначенных сенсоров: подключите S1–S6 или отключите неиспользуемые каналы"
+        measured = [self.channels[i] for i in selected]
+        if not all(ch.cal.valid for ch in measured):
             return None, context, None, "Нужна сохранённая калибровка всех каналов; автокалибровка меняет шкалу"
-        if any(now - ch.last_update > self.gestures.thresholds.fresh_s or not ch.count for ch in self.channels):
+        if any(now - ch.last_update > self.gestures.thresholds.fresh_s or not ch.count for ch in measured):
             return None, context, None, "Недостаточно свежих данных всех каналов"
-        return [ch.bend for ch in self.channels], context, min(ch.last_update for ch in self.channels), ""
+        return [ch.bend for ch in measured], context, min(ch.last_update for ch in measured), ""
 
     def _tick_gestures(self, now: float) -> None:
         values, context, sample_time, reason = self.gesture_input(now)
@@ -350,12 +389,16 @@ class Engine:
         ev = self.gestures.update(values, context, now, sample_time, reason, sample_id=self.last_device_time_ms)
         if ev:
             gesture = next(t for t in self.gestures.templates if t["id"] == ev["gesture_id"])
+            # Аудио и изображение получают один подтверждённый эпизод, даже без MP3.
+            self.gestures.last_event["effect"] = gesture.get("effect", "none")
             self._event("gesture_recognized", f"Распознан жест «{gesture['name']}» (событие {ev['sequence']})", "gesture")
             result = self.audio.enqueue(gesture["id"], gesture.get("audio"))
             self._event("audio_queue", f"Аудио: {result['status']} {result['message']}", "system")
         self._dirty = True
 
-    def train_gesture(self, name: str, template_id: str | None = None) -> None:
+    def train_gesture(self, name: str, template_id: str | None = None, effect: str | None = None) -> None:
+        if effect is not None and effect not in EFFECTS:
+            raise ValueError("Неизвестный эффект")
         now = self.clock()
         values, context, _, reason = self.gesture_input(now)
         if values is None:
@@ -363,15 +406,20 @@ class Engine:
         self.audio.stop()
         self.gestures.context = context
         self.gestures.begin(name, now, context, template_id)
+        self.gestures.training["effect"] = effect
 
     def edit_gesture(self, gesture_id: str, *, name: str | None = None, audio: str | None = None,
-                     assign_audio: bool = False, delete: bool = False) -> dict:
+                     assign_audio: bool = False, delete: bool = False, effect: str | None = None) -> dict:
         if self.gestures.training:
             raise ValueError("Дождитесь окончания обучения")
         gesture = next((t for t in self.gestures.templates if t["id"] == gesture_id), None)
         if gesture is None:
             raise ValueError("Жест не найден")
         updated = dict(gesture)
+        if effect is not None:
+            if effect not in EFFECTS:
+                raise ValueError("Неизвестный эффект")
+            updated["effect"] = effect
         if name is not None:
             name = name.strip()
             if not name or len(name) > 80:
@@ -446,8 +494,13 @@ class Engine:
         self.capture = None
         cal = self.storage.get("calibration", {"open": [], "fist": []})
         cal.setdefault(target, [])
-        cal[target] = [r if r is not None else (cal[target][i] if i < len(cal[target]) else None)
-                       for i, r in enumerate(result)]
+        saved = list(cal[target])
+        saved.extend([None] * max(0, len(result) - len(saved)))
+        other = cal.get("fist" if target == "open" else "open", [])
+        for i, level in enumerate(result):
+            if level is not None and (i >= len(other) or other[i] is None or abs(level - other[i]) >= MIN_CAL_SPAN):
+                saved[i] = level
+        cal[target] = saved
         self.storage.put("calibration", cal)
         self._load_calibration()
         valid = sum(1 for c in self.channels if c.cal.valid)
@@ -460,6 +513,9 @@ class Engine:
         self._require_real_calibration()
         if self.mode != "values" or not self.channels:
             raise RuntimeError("Калибровка возможна только при потоке значений АЦП — подключите перчатку")
+        if (not self.source_info.get("connected") or not any(ch.count for ch in self.channels)
+                or any(ch.count and self.clock() - ch.last_update > .15 for ch in self.channels)):
+            raise RuntimeError("Нужны свежие реальные отсчёты всех подключённых сенсоров")
         kw = {} if duration is None else {"duration": duration}
         self.wizard.start(target, len(self.channels), self.clock(), **kw)
         self._dirty = True
@@ -467,7 +523,23 @@ class Engine:
     def wizard_save(self) -> dict:
         self._require_real_calibration()
         opens, fists = self.wizard.levels()
-        self.storage.put("calibration", {"open": opens, "fist": fists})
+        rows = self.wizard.summary()
+        accepted = [i for i, r in enumerate(rows) if r["grade"] in ("good", "weak")]
+        if not accepted:
+            raise RuntimeError("Нет качественных замеров. Рабочая калибровка сохранена; повторите обе позы")
+        cal = self.storage.get("calibration", {"open": [], "fist": []})
+        for key, levels in (("open", opens), ("fist", fists)):
+            saved = list(cal.get(key, []))
+            saved.extend([None] * max(0, len(levels) - len(saved)))
+            for i in accepted:
+                saved[i] = levels[i]
+            cal[key] = saved
+        quality = list(cal.get("quality", []))
+        quality.extend([None] * max(0, len(rows) - len(quality)))
+        for i in accepted:
+            quality[i] = rows[i]["grade"]
+        cal["quality"] = quality
+        self.storage.put("calibration", cal)
         self._load_calibration()
         valid = sum(1 for c in self.channels if c.cal.valid)
         self.last_calibration = {"target": "wizard", "values": fists, "valid_channels": valid}
@@ -561,7 +633,24 @@ class Engine:
 
     def set_settings(self, finger_map: list[str] | None = None, debounce_ms: int | None = None,
                      channel_roles: list[dict] | None = None, imu_mount: str | None = None,
-                     hand: str | None = None) -> None:
+                     hand: str | None = None, joint_map: list | None = None,
+                     pose_version: str | None = None, effects_enabled: bool | None = None) -> None:
+        # Все назначения проверяются до записи любых настроек (включая прямой вызов API).
+        if joint_map is not None:
+            joint_map = validate_joint_map(joint_map)
+        if pose_version is not None and pose_version not in (JOINT_VERSION, LEGACY_VERSION):
+            raise ValueError("Неизвестная версия представления")
+        if finger_map is not None and any(f not in FINGERS and f is not None for f in finger_map):
+            raise ValueError("Неизвестный палец")
+        if joint_map is not None:
+            self.joint_map = joint_map
+            self.storage.put("joint_map", joint_map)
+        if pose_version is not None:
+            self.pose_version = pose_version
+            self.storage.put("pose_version", pose_version)
+        if effects_enabled is not None:
+            self.effects_enabled = effects_enabled
+            self.storage.put("effects_enabled", effects_enabled)
         if imu_mount is not None:
             self.imu_tracker.set_mount(imu_mount)          # ValueError — неизвестный пресет
             self.storage.put("imu_mount", imu_mount)
@@ -623,16 +712,20 @@ class Engine:
         now = self.clock()
         n = len(self.channels)
         channels = []
+        quality = ([] if self.source_info.get("kind") == "mock" else
+                   self.storage.get("calibration", {}).get("quality", [])) + [None] * MAX_CHANNELS
         for i in range(n):
             ch = self.channels[i]
             channels.append({
                 "raw": ch.raw if self.mode == "values" else None,
                 "filtered": round(ch.filtered, 1) if ch.filtered is not None else None,
-                "bend": round(self._bend(i, now) or 0.0, 3),
-                "bit": self.bits[i] if i < len(self.bits) else 0,
+                "bend": round(self._bend(i, now), 3) if self._bend(i, now) is not None else None,
+                "bit": self.bits[i] if i < len(self.bits) and (ch.count or self.mode == "bits") else None,
                 "stale": ch.stale(now) if self.mode == "values" else False,
                 "mode": ch.mode if self.mode == "values" else "bits",
-                "cal": {"open": ch.cal.open, "fist": ch.cal.fist},
+                "cal": {"open": ch.cal.open, "fist": ch.cal.fist, "valid": ch.cal.valid},
+                "quality": ("uncalibrated" if not ch.cal.valid else "weak" if abs(ch.cal.fist - ch.cal.open) < 60
+                            else quality[i] or "good"),
                 "rest": round(ch.auto_rest, 1) if ch.auto_rest is not None else None,   # уровень покоя автокалибровки
             })
         bindings = {c: a for c, a in self.storage.bindings().items() if a in ACTIONS}
@@ -667,6 +760,9 @@ class Engine:
                 "armed_bindings": armed_bindings(bindings, self.roles()),
             },
             "finger_map": self.finger_map,
+            "joint_map": self.joint_map,
+            "pose_version": self.pose_version,
+            "effects_enabled": self.effects_enabled,
             "debounce_ms": self.debounce_ms,
             "bindings": bindings,
             "actions": self.action_state(),

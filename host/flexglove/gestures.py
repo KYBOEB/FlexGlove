@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import uuid
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 
@@ -48,6 +49,7 @@ class GestureSystem:
         self.training_result: dict | None = None
         self.last_event: dict | None = None
         self.sequence = 0
+        self.session = uuid.uuid4().hex
         self.reset()
 
     def reset(self, reason: str = "Сначала выйдите из текущей позы на 350 мс") -> None:
@@ -141,7 +143,8 @@ class GestureSystem:
                 saved = self.storage.save_gesture({"id": tr["id"], "name": tr["name"], "context": context,
                     "reference": reference, "spread": spread(tr["samples"]), "mad": mad,
                     "samples": len(tr["samples"]), "duration_s": tr["times"][-1] - tr["times"][0],
-                    "thresholds": asdict(th), "audio": old.get("audio")})
+                    "thresholds": asdict(th), "audio": old.get("audio"),
+                    "effect": tr.get("effect") if tr.get("effect") is not None else old.get("effect", "none")})
                 self.training = None
                 self.training_result = {"status": "saved", "id": saved["id"],
                     "message": "Эталон сохранён", "similar": similar}
@@ -202,7 +205,7 @@ class GestureSystem:
         return None
 
     def snapshot(self, now: float) -> dict:
-        return {"candidate": self.candidate, "hold_progress": round(self.progress, 3),
+        return {"session": self.session, "candidate": self.candidate, "hold_progress": round(self.progress, 3),
                 "triggered": self.last_event, "latched": self.latched, "needs_exit": self.gated,
                 "reason": self.reason, "thresholds": asdict(self.thresholds),
                 "nearest_distance": self.distances[0][0] if self.distances else None,

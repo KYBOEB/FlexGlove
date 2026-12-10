@@ -154,10 +154,14 @@ def test_wizard_api_real_stream(tmp_path):
     app = create_app(tmp_path / "t.db")
     with TestClient(app) as c:
         engine = app.state.flex.engine
+        now = [100.0]
+        engine.clock = lambda: now[0]
         engine.on_source_status(kind="serial", connected=True)
         def feed(values):
             for _ in range(80):
+                now[0] = round(now[0] + .02, 8)
                 engine.on_raw(";".join(map(str, values)))
+                engine.tick(now[0])
         feed([200] * 5)
         assert c.post("/api/calibration/wizard/fist").status_code == 409
         assert c.post("/api/calibration/wizard/open?duration=0.6").status_code == 200
@@ -169,7 +173,7 @@ def test_wizard_api_real_stream(tmp_path):
         st = wait(c, lambda s: s["wizard"]["step"] == "review")
         assert [r["grade"] for r in st["wizard"]["summary"]] == ["good"] * 4 + ["flat"]
         assert c.post("/api/calibration/wizard-save").json()["valid_channels"] == 4
-        assert engine.storage.get("calibration")["open"] == [200] * 5
+        assert engine.storage.get("calibration")["open"] == [200] * 4 + [None]
         assert c.post("/api/calibration/wizard-save").status_code == 409
 
 
