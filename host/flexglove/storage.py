@@ -63,11 +63,16 @@ class Storage:
         return json.loads(row[0]) if row else default
 
     def put(self, key: str, value: Any) -> None:
-        self._db.execute(
-            "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (key, json.dumps(value, ensure_ascii=False)),
-        )
-        self._db.commit()
+        self.put_many({key: value})
+
+    def put_many(self, values: dict[str, Any]) -> None:
+        # Сначала сериализация, затем одна транзакция: ни одного частичного поля.
+        rows = [(key, json.dumps(value, ensure_ascii=False, allow_nan=False)) for key, value in values.items()]
+        with self._db:
+            self._db.executemany(
+                "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rows,
+            )
 
     def close(self) -> None:
         self._db.close()

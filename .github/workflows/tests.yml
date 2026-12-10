@@ -45,6 +45,12 @@ jobs:
       - name: 3D gesture preview, cancellation, retraining and restart
         timeout-minutes: 5
         run: python ../tools/qa_gesture_preview.py
+      - name: Training attempt races, cancellation and saved references
+        timeout-minutes: 3
+        run: python ../tools/qa_training_attempts.py
+      - name: Navigation wait regression and broken navigation control
+        timeout-minutes: 2
+        run: python ../tools/qa_navigation_wait.py
       - name: Laptop layout, browser zoom and scrollable dialogs
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke
@@ -57,13 +63,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          name: review-regressions-${{ matrix.os }}
+          path: |
+            docs/analysis/img/review-regressions/*.json
+            docs/analysis/img/review-regressions/*.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
           name: six-sensors-${{ matrix.os }}
-          path: docs/analysis/img/six-sensors/
+          path: docs/analysis/img/review-regressions/six-sensors/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: gesture-preview-${{ matrix.os }}
-          path: docs/analysis/img/gesture-preview/
+          path: docs/analysis/img/review-regressions/gesture-preview/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

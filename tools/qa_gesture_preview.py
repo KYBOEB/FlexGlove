@@ -18,7 +18,7 @@ import urllib.request
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "docs/analysis/img/gesture-preview"
+OUT = ROOT / "docs/analysis/img/review-regressions/gesture-preview"
 URL = "http://127.0.0.1:8787"
 PORT = 8787
 
@@ -96,7 +96,7 @@ def mock(page, bends):
     page.wait_for_timeout(600)
 
 
-def train_until_saved(page):
+def train_until_saved(page, expected_reference=None):
     """Нагруженный CI может задержать реальные отсчёты; автомат обязан отклонить их.
 
     Повторяем только явный разрыв/нехватку данных, не меняя часы и пороги распознавателя.
@@ -104,14 +104,35 @@ def train_until_saved(page):
     """
     transient = ("Разрыв потока данных", "Недостаточно данных за секунду")
     for attempt in range(5):
-        page.locator("#gestureTrain").click()
+        before = state(page)
+        expected = expected_reference
+        if expected is None:
+            expected = [c["bend"] for i, c in enumerate(before["channels"])
+                        if before["pose_version"] != "joints-v1" or before["joint_map"][i] is not None]
+        with page.expect_response(lambda r: r.url.endswith('/api/gestures/train') and r.request.method == 'POST') as pending:
+            page.locator("#gestureTrain").click()
+        response = pending.value
+        request = response.request.post_data_json
+        assert response.ok, response.text()
+        assert response.json()["training"]["attempt_id"] == request["attempt_id"]
         page.wait_for_function("""() => {
           const button=document.querySelector('#gestureTrain');
           return button.hidden || !button.disabled;
         }""")
         message = page.locator("#gestureDialogStatus").inner_text()
         if "сохранён" in message:
-            return
+            gs = state(page)["gesture_system"]
+            result = gs["training_result"]
+            assert result["attempt_id"] == request["attempt_id"] and result["status"] == "saved", result
+            if request.get("template_id"):
+                assert result["id"] == request["template_id"]
+            template = next(t for t in gs["templates"] if t["id"] == result["id"])
+            assert template["name"] == request["name"]
+            assert template["effect"] == request["effect"]
+            assert len(template["reference"]) == len(expected)
+            assert max(abs(a-b) for a,b in zip(template["reference"], expected)) < .02, (template, expected)
+            assert template["samples"] >= 20 and template["duration_s"] >= .88
+            return template
         if not message.startswith(transient):
             raise AssertionError(message)
         print(f"CI source retry {attempt + 1}: {message}", flush=True)

@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import mimetypes
+import uuid
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -101,6 +102,7 @@ class MockRequest(BaseModel):
 
 
 class TrainGestureRequest(BaseModel):
+    attempt_id: str = Field(default_factory=lambda: uuid.uuid4().hex, min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
     template_id: str | None = None
     effect: Literal["none", "attention", "talk", "together"] | None = None
@@ -110,6 +112,10 @@ class EditGestureRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     audio: str | None = None
     effect: Literal["none", "attention", "talk", "together"] | None = None
+
+
+class CancelGestureRequest(BaseModel):
+    attempt_id: str = Field(min_length=1, max_length=80)
 
 
 class AppState:
@@ -221,14 +227,17 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
     @app.post("/api/gestures/train")
     async def train_gesture(req: TrainGestureRequest):
         try:
-            engine.train_gesture(req.name, req.template_id, req.effect)
+            engine.train_gesture(req.name, req.template_id, req.effect, req.attempt_id)
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            return JSONResponse(status_code=409, content={"detail": str(exc), "attempt_id": req.attempt_id})
         return engine.gestures.snapshot(engine.clock())
 
     @app.post("/api/gestures/cancel")
-    async def cancel_gesture():
-        engine.gestures.suspend("Обучение отменено")
+    async def cancel_gesture(req: CancelGestureRequest | None = None):
+        if req is None:
+            engine.gestures.suspend("Обучение отменено")
+        else:
+            engine.gestures.cancel_attempt(req.attempt_id)
         return {}
 
     @app.patch("/api/gestures/{gesture_id}")

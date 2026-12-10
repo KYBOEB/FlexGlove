@@ -484,26 +484,15 @@
   function updateGestureDialog(gs) {
     const dialog = gestureDialog;
     if (!dialog) return;
-    const tr = gs.training, result = gs.training_result;
-    if (dialog.started && tr) dialog.sawTraining = true;
-    // WS мог пропустить всю секундную запись. После подтверждённого POST сверяем
-    // терминальный снимок через REST, чтобы не принять результат предыдущей записи.
-    if (dialog.started && dialog.startConfirmed && !dialog.sawTraining && !tr && result && !dialog.checking) {
-      dialog.checking = true;
-      api("/api/state").then(state => {
-        if (gestureDialog === dialog) {
-          dialog.sawTraining = true;
-          updateGestureDialog(state.gesture_system);
-        }
-      }).catch(e => toast(e.message, true)).finally(() => { dialog.checking = false; });
-    }
-    if (dialog.started && dialog.sawTraining && !tr && result) {
+    const tr = dialog.attemptId && gs.training?.attempt_id === dialog.attemptId ? gs.training : null;
+    const result = dialog.attemptId && gs.training_result?.attempt_id === dialog.attemptId ? gs.training_result : null;
+    if (dialog.started && result) {
       dialog.started = false;
       $("#gestureDialogStatus").textContent = result.message;
       if (result.status === "saved") { dialog.saved = true; dialog.id = result.id; stopGesturePreview(); }
     }
     if (dialog.saved) {
-      const template = gs.templates.find(t => t.id === dialog.id);
+      const template = (gs.templates || []).find(t => t.id === dialog.id);
       const url = template && thumbnails.get(thumbnailKey(template));
       $("#gesturePreview").hidden = true;
       $("#gestureSaved").hidden = !url;
@@ -521,9 +510,8 @@
     const dialog = gestureDialog;
     if (!dialog || dialog.closing) return;
     dialog.closing = true;
-    await dialog.request;
-    if (gestureDialog?.started) {
-      try { await api("/api/gestures/cancel", {method:"POST"}); }
+    if (gestureDialog === dialog && dialog.attemptId && !dialog.saved) {
+      try { await api("/api/gestures/cancel", {method:"POST", body:{attempt_id:dialog.attemptId}}); }
       catch (e) { dialog.closing = false; toast(e.message, true); return; }
     }
     stopGesturePreview(); gestureDialog = null;
@@ -538,17 +526,32 @@
   });
   $("#gestureClose").addEventListener("click", closeGestureDialog);
   $("#gestureTrain").addEventListener("click", async () => {
-    if (!gestureDialog || gestureDialog.started) return;
+    if (!gestureDialog || gestureDialog.started || gestureDialog.closing || gestureDialog.saved) return;
     const name = $("#gestureName").value.trim();
     if (!name) { $("#gestureName").focus(); return; }
     const dialog = gestureDialog;
     dialog.started = true;
-    dialog.sawTraining = false;
-    dialog.startConfirmed = false;
+    // Создаётся до POST: даже запоздавший WS не может присвоить диалогу чужой результат.
+    const attemptId = dialog.attemptId = crypto.randomUUID ? crypto.randomUUID() :
+      [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+    $("#gestureDialogStatus").textContent = "Начало записи…";
     $("#gestureTrain").disabled = true;
-    dialog.request = api("/api/gestures/train", {method:"POST", body:{name, template_id:dialog.id, effect:$("#gestureEffect").value}})
-      .then(() => { dialog.startConfirmed = true; })
-      .catch(e => { dialog.started = false; $("#gestureDialogStatus").textContent = e.message; $("#gestureTrain").disabled = false; });
+    dialog.request = api("/api/gestures/train", {method:"POST", body:{name, template_id:dialog.id,
+        effect:$("#gestureEffect").value, attempt_id:attemptId}})
+      .then(async response => {
+        if (gestureDialog !== dialog || dialog.attemptId !== attemptId) return;
+        updateGestureDialog(response);
+        // Запись могла закончиться до доставки POST и всех WS-снимков.
+        try {
+          const state = await api("/api/state");
+          if (gestureDialog === dialog && dialog.attemptId === attemptId) updateGestureDialog(state.gesture_system);
+        } catch (e) { toast(e.message, true); }
+      })
+      .catch(e => {
+        if (gestureDialog !== dialog || dialog.attemptId !== attemptId) return;
+        dialog.started = false; $("#gestureDialogStatus").textContent = e.message;
+        updateGestureDialog(S.gesture_system);
+      });
     await dialog.request;
   });
   $("#cancelTraining").addEventListener("click", () => api("/api/gestures/cancel", {method:"POST"}).catch(e => toast(e.message, true)));

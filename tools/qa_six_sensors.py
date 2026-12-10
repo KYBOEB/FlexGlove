@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
 from qa_laptop_layout import THROTTLE
 
-OUT = preview.ROOT / "docs/analysis/img/six-sensors"
+OUT = preview.ROOT / "docs/analysis/img/review-regressions/six-sensors"
 
 
 def main():
