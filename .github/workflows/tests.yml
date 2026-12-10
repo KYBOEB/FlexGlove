@@ -30,6 +30,7 @@ jobs:
           node --check flexglove/web/hand.js
           node --check flexglove/web/handpose.js
           node --check flexglove/web/hand3d.js
+          node --check flexglove/web/effects.js
           python -c "import pygame.mixer; print('MP3 backend imports; device not opened')"
       - name: Windows BLE backend imports
         if: runner.os == 'Windows'
@@ -47,6 +48,17 @@ jobs:
       - name: Laptop layout, browser zoom and scrollable dialogs
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke
+      - name: Six sensors, learned poses, effects and calibration (simulated data)
+        timeout-minutes: 5
+        run: python ../tools/qa_six_sensors.py
+      - name: Six sensor layout and real browser zoom
+        timeout-minutes: 5
+        run: python ../tools/qa_laptop_layout.py --smoke --joints
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: six-sensors-${{ matrix.os }}
+          path: docs/analysis/img/six-sensors/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,15 @@
+{
+  "checks": [
+    "six_assignments",
+    "isolated_s2_in_live_model",
+    "three_real_demo_captures_no_hardware_templates",
+    "one_effect_without_mp3_no_replay_on_navigation_reload",
+    "reduced_motion_and_disabled",
+    "old_and_new_thumbnails_identical_after_process_restart",
+    "small_windows_both_hands_primitive",
+    "calibration_prepare_and_two_three_second_captures_20hz_replay",
+    "cancel_waits_for_delayed_capture_request",
+    "legacy_bits_percent_without_calibration"
+  ],
+  "page_errors": []
+}

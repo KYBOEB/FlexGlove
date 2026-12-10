@@ -274,6 +274,17 @@ def test_effect_cursor_and_chart_ranges_in_node():
       assert.equal(c.accept(state(7,'B',false)),null);
       assert.equal(c.accept(state(8,'B')),null); // первый снимок нового источника
       assert.equal(c.accept(state(9,'B')).sequence,9);
+      global.matchMedia=()=>({matches:false,addEventListener(){}});
+      global.document={hidden:false,addEventListener(){},createElement:()=>({style:{setProperty(){}},addEventListener(){},remove(){}})};
+      const host={append(){}}, fx=new window.GestureEffects(host);
+      const frame=sequence=>({...state(sequence),effects_enabled:true});
+      fx.update(frame(0));
+      for(let i=1;i<20;i++)fx.update(frame(i));
+      assert.equal(fx.particles.size,18); // быстро пришедшие события не раздувают DOM
+      fx.clear(); assert.equal(fx.particles.size,0);
+      fx.update({...frame(20),effects_enabled:false});
+      fx.update(frame(20)); assert.equal(fx.particles.size,0); // включение не повторяет событие
+      fx.motion.matches=true;fx.update(frame(21));assert.equal(fx.particles.size,0);
       vm.runInThisContext(fs.readFileSync(process.argv[1]+'/chart.js','utf8'));
       const h=Object.create(window.LaneChart.prototype);
       h.cal=[{open:200,fist:900},{open:500,fist:1100},{open:1000,fist:1800},

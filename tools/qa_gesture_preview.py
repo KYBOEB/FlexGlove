@@ -25,6 +25,14 @@ PORT = 8787
 
 def start_server(db):
     global URL, PORT
+    # Эта приёмка проверяет совместимость прежних пятисенсорных эталонов.
+    # Суставный профиль имеет отдельный сценарий qa_six_sensors.py.
+    if not db.exists():
+        sys.path.insert(0, str(ROOT / "host"))
+        from flexglove.storage import Storage
+        storage = Storage(db)
+        storage.put("pose_version", "finger-bend-v1")
+        storage.close()
     # После остановки Linux оставляет старые соединения в TIME_WAIT. Новый
     # процесс получает свежий порт; CLI иначе сам выбрал бы следующий порт.
     with socket.socket() as available:
@@ -62,6 +70,8 @@ def instrument(route):
             const a=h.qCurrent.toArray(), b=h.mirror.qCurrent.toArray();
             h.__qaMirrorAtRender={kind:h.model?.kind,
               quaternionError:Math.max(...a.map((v,i)=>Math.abs(v-b[i]))),
+              angleError:Math.max(...Object.keys(h.angleCurrent || {}).flatMap(f=>Object.keys(h.angleCurrent[f])
+                .map(k=>Math.abs(h.angleCurrent[f][k]-h.mirror.angleCurrent[f][k])))),
               bendError:Math.max(...Object.keys(h.bendCurrent).map(f=>Math.abs(h.bendCurrent[f]-h.mirror.bendCurrent[f])))};
           }
           return originalRender(...args);

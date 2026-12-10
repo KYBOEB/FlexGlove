@@ -163,6 +163,7 @@ def main():
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--browser")
     parser.add_argument("--smoke", action="store_true", help="Короткая матрица для CI")
+    parser.add_argument("--joints", action="store_true", help="Шесть каналов и суставный профиль")
     parser.add_argument("--visual-only", action="store_true", help="Повтор снимков без вращений и промежуточного resize")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -191,6 +192,10 @@ def main():
                 page.route('**/style.css?*',static_route(source,'text/css'))
             page.goto(preview.URL)
             page.wait_for_function("window.__qaHands?.[0]?.model?.kind==='gltf'")
+            if args.joints:
+                assert page.request.post(preview.URL+"/api/settings",data={"pose_version":"joints-v1"}).ok
+                assert page.request.post(preview.URL+"/api/connect",data={"kind":"mock","n_channels":6}).ok
+                page.wait_for_function("document.querySelectorAll('#fingerMap select').length===6")
             if args.probe:
                 for factor in [1, 1.25, 1.5]:
                     print(zoom(worker, factor), flush=True)
@@ -284,7 +289,7 @@ def main():
                         page.locator('.tab[href="#settings"]').click()
                         # Демо запрещает реальную запись калибровки: открываем только UI мастера.
                         page.locator("#wizard").evaluate("e=>e.hidden=false")
-                        page.locator("#wzTitle").evaluate("e=>e.textContent='Раскройте ладонь'")
+                        page.locator("#wzTitle").evaluate("e=>e.textContent='Выпрямите пальцы и удерживайте 3 секунды'")
                         reachable(page,"#wzGo",False)
                         capture(page, rows, tag+"-calibration", False)
                         page.locator("#wzPose").evaluate("e=>e.hidden=true")
