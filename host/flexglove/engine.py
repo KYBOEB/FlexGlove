@@ -102,6 +102,7 @@ class Engine:
         self.last_format = ""
         self.last_data_time = 0.0
         self.last_device_time_ms: int | None = None
+        self._esp32_channels: int | None = None
         self.imu: tuple[float, ...] | None = None   # последний отсчёт MPU6050 (протокол v0.3)
         self.imu_time = 0.0
         self.imu_total = 0
@@ -154,16 +155,19 @@ class Engine:
 
     def _accept_esp32_frame(self, frame: Frame) -> bool:
         assert frame.t_ms is not None
+        if self._esp32_channels is not None and frame.n != self._esp32_channels:
+            return False
         previous = self.last_device_time_ms
         if previous is not None:
-            # В шестиканальном потоке строка timestamp;S1 может быть обрезанным кадром.
-            if frame.n != len(self.channels) or frame.t_ms == previous:
+            if frame.t_ms == previous:
                 return False
             if frame.t_ms < previous:
                 self._suspend_gestures("Счётчик ESP32 сбросился: сначала выйдите из текущей позы")
                 self._set_mode("none")
                 self.capture = None
                 self.wizard.reset()
+        # Привязка живёт дольше channels: смена профиля и сброс часов пересоздают обработку.
+        self._esp32_channels = frame.n
         self.last_device_time_ms = frame.t_ms
         return True
 
@@ -295,6 +299,7 @@ class Engine:
             self.msg_total = self.unparsed_total = self.imu_total = 0
             self.last_data_time = self.imu_time = 0.0
             self.last_device_time_ms = None
+            self._esp32_channels = None
             self.last_raw = self.last_format = ""
             self.grip = 0.0
             self.controller.set_link(False)
@@ -691,7 +696,6 @@ class Engine:
             self.capture = None
             self.wizard.reset()
             self.last_calibration = None
-            self.last_device_time_ms = None
             self.grip = 0.0
         self._dirty = True
 

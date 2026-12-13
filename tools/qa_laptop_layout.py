@@ -3,6 +3,7 @@
 Отдельные временные профиль браузера и БД; пользовательские данные не меняются.
 """
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import tempfile
@@ -18,6 +19,32 @@ import qa_gesture_preview as preview
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs/analysis/img/laptop-layout"
 SIZES = [(1920, 1080), (1366, 768), (1280, 720), (1024, 600), (853, 480), (640, 480)]
+
+
+def patch_dom(page, changes):
+    """Статическая фикстура: один вызов без locator-ожиданий, с проверкой до и после."""
+    return page.evaluate("""changes => {
+      const entries=changes.map(([selector,property,value])=>{
+        const nodes=document.querySelectorAll(selector);
+        if(nodes.length!==1)throw Error(`DOM fixture: ${selector}: expected 1 element, got ${nodes.length}`);
+        if(!['hidden','textContent','innerHTML'].includes(property))throw Error(`DOM fixture: invalid property ${property}`);
+        return {selector,property,value,element:nodes[0],before:nodes[0][property]};
+      });
+      for(const {element,property,value} of entries)element[property]=value;
+      for(const {selector,element,property,value} of entries)
+        if(element[property]!==value)throw Error(`DOM fixture: ${selector}.${property}: final state differs`);
+      return entries.map(({selector,property,before})=>[selector,property,before]);
+    }""", changes)
+
+
+@contextmanager
+def dom_fixture(page, changes):
+    before = patch_dom(page, changes)
+    try:
+        yield
+    finally:
+        patch_dom(page, before)
+
 
 MEASURE = """() => {
   const rect=selector => {
@@ -357,27 +384,27 @@ def main():
                         page.locator("#gestureClose").click()
                         page.locator('.tab[href="#settings"]').click()
                         # Демо запрещает реальную запись калибровки: открываем только UI мастера.
-                        page.locator("#wizard").evaluate("e=>e.hidden=false")
-                        page.locator("#wzTitle").evaluate("e=>e.textContent='Выпрямите пальцы и удерживайте 3 секунды'")
-                        reachable(page,"#wzGo",False)
-                        capture(page, rows, tag+"-calibration", False)
-                        page.locator("#wzPose").evaluate("e=>e.hidden=true")
-                        page.locator("#wzReview").evaluate("e=>e.hidden=false")
-                        page.locator("#wzRows").evaluate("e=>e.innerHTML='<tr><td>S1</td><td>указательный</td><td>123456</td><td>123456</td><td>123456</td><td>123456</td><td>хорошо</td></tr>'")
-                        page.locator("#wzSave").evaluate("e=>e.hidden=false")
-                        reachable(page,"#wzSave",False)
-                        capture(page, rows, tag+"-calibration-review", False)
-                        page.locator("#wizard").evaluate("e=>e.hidden=true")
-                        page.locator("#wzPose").evaluate("e=>e.hidden=false")
-                        page.locator("#wzReview").evaluate("e=>e.hidden=true")
-                        page.locator("#wzSave").evaluate("e=>e.hidden=true")
+                        with dom_fixture(page, [
+                            ["#wizard", "hidden", False],
+                            ["#wzTitle", "textContent", "Выпрямите пальцы и удерживайте 3 секунды"],
+                            ["#wzPose", "hidden", False], ["#wzReview", "hidden", True],
+                            ["#wzRows", "innerHTML", ""], ["#wzSave", "hidden", True],
+                        ]):
+                            reachable(page,"#wzGo",False)
+                            capture(page, rows, tag+"-calibration", False)
+                            patch_dom(page, [
+                                ["#wzPose", "hidden", True], ["#wzReview", "hidden", False],
+                                ["#wzRows", "innerHTML", '<tr><td>S1</td><td>указательный</td><td>123456</td><td>123456</td><td>123456</td><td>123456</td><td>хорошо</td></tr>'],
+                                ["#wzSave", "hidden", False],
+                            ])
+                            reachable(page,"#wzSave",False)
+                            capture(page, rows, tag+"-calibration-review", False)
                         page.locator('.tab[href="#signals"]').click()
                         # Размещение окна протокола без записи CSV в пользовательскую папку.
-                        page.locator('#proto').evaluate("e=>e.hidden=false")
-                        page.locator('#protoCmd').evaluate("e=>e.textContent='Разогните палец'")
-                        reachable(page,'#protoCancel',False)
-                        capture(page,rows,tag+'-protocol',False)
-                        page.locator('#proto').evaluate("e=>e.hidden=true")
+                        with dom_fixture(page, [["#proto", "hidden", False],
+                                                ["#protoCmd", "textContent", "Разогните палец"]]):
+                            reachable(page,'#protoCancel',False)
+                            capture(page,rows,tag+'-protocol',False)
                         page.locator('.tab[href="#hand"]').click()
                         reachable(page,"#viewReset",False)
                         page.locator("#viewReset").click()

@@ -115,7 +115,8 @@ def test_serial_training_hold_gap_recovery_and_rearm(tmp_path, gap, tick_during_
         rig.storage.close()
 
 
-@pytest.mark.parametrize("n_channels, phase", [(1, .001), (6, .024), (6, .049)])
+@pytest.mark.parametrize("n_channels", range(1, 7))
+@pytest.mark.parametrize("phase", [.001, .024, .049])
 def test_esp32_trains_at_20_hz_with_phase_jitter_and_batch(tmp_path, n_channels, phase):
     rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=n_channels)
     pose = [1000 + 100 * i for i in range(n_channels)]
@@ -142,33 +143,88 @@ def test_esp32_trains_at_20_hz_with_phase_jitter_and_batch(tmp_path, n_channels,
         rig.storage.close()
 
 
-def test_esp32_incomplete_and_duplicate_frames_cannot_change_layout_or_refresh_it(tmp_path):
-    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=6)
+@pytest.mark.parametrize("n", range(1, 7))
+def test_esp32_incomplete_and_duplicate_frames_cannot_change_layout_or_refresh_it(tmp_path, n):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=n)
     try:
-        pose = [1000, 650, 550, 850, 1100, 1700]
+        pose = [1000, 650, 550, 850, 1100, 1700][:n]
         rig.esp32_pose(pose, 1)
         last_data_time = rig.engine.last_data_time
         last_device_time_ms = rig.device_ms
-        rig.deliver([(rig.clock() + .05, (
-            f"{rig.device_ms - 100};3\r\n{rig.device_ms + 50};1;2;;4;5;6\n"
-            f"{rig.device_ms};9;8;7;6;5;4\n{rig.device_ms + 50};1;2;3;4;5;\n"
-        ).encode())])
+        # Все иные допустимые числа сенсоров отвергаются до переподключения.
+        bad = [f"{rig.device_ms - 100};" + ";".join(["3"] * k)
+               for k in range(1, 7) if k != n]
+        bad += [f"{rig.device_ms};" + ";".join(["9"] * n),
+                f"{rig.device_ms + 50};1;;3", f"{rig.device_ms + 50};1;2;"]
+        rig.deliver([(rig.clock() + .05, ("\r\n".join(bad) + "\r\n").encode())])
         assert [ch.raw for ch in rig.engine.channels] == pose
-        assert [ch.count for ch in rig.engine.channels] == [1] * 6
+        assert [ch.count for ch in rig.engine.channels] == [1] * n
         assert rig.engine.last_data_time == last_data_time
         assert rig.engine.last_device_time_ms == last_device_time_ms
-        assert rig.engine.unparsed_total == 4
+        assert rig.engine.unparsed_total == len(bad)
         assert rig.engine.gestures.sequence == 0 and rig.audio.jobs == []
         rig.esp32_pose(pose, 1)
-        assert [ch.count for ch in rig.engine.channels] == [2] * 6
+        assert [ch.count for ch in rig.engine.channels] == [2] * n
+    finally:
+        rig.storage.close()
+
+
+@pytest.mark.parametrize("n", range(1, 7))
+def test_esp32_channel_lock_survives_representation_change(tmp_path, n):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=n)
+    values = [1000 + 100 * i for i in range(n)]
+    try:
+        rig.esp32_pose(values, 1)
+        previous = rig.engine.last_device_time_ms
+        rig.engine.set_settings(pose_version="joints-v1")
+        assert not rig.engine.channels
+        other = values[:n-1] if n > 1 else [1000, 1100]
+        rig.esp32_pose(other, 1)
+        assert not rig.engine.channels
+        rig.deliver([(rig.clock() + .05, (";".join(map(str, [previous, *values])) + "\n").encode())])
+        assert not rig.engine.channels  # повтор времени не становится первым кадром
+        rig.esp32_pose(values, 1)
+        assert [ch.raw for ch in rig.engine.channels] == values
+        assert [ch.count for ch in rig.engine.channels] == [1] * n
+    finally:
+        rig.storage.close()
+
+
+@pytest.mark.parametrize("n", range(1, 7))
+def test_esp32_calibration_and_reconnect_use_only_measured_channels(tmp_path, n):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=n)
+    values = [1569, 4095, 2000, 2500, 3000, 3500][:n]
+    try:
+        rig.esp32_pose(values, 1)
+        rig.engine.start_calibration("open", duration=3)
+        rig.esp32_pose(values, 20)
+        capture = rig.engine.capture
+        assert capture is not None
+        assert len(capture.samples) == n
+        assert all(samples == [value] * 20 for samples, value in zip(capture.samples, values))
+        # Уменьшение времени сбрасывает замер и фильтры, сохраняя число каналов.
+        rig.device_ms = 0
+        rig.esp32_pose(values, 1)
+        assert rig.engine.capture is None and rig.engine.gestures.gated
+        assert [ch.filtered for ch in rig.engine.channels] == values
+        assert [ch.count for ch in rig.engine.channels] == [1] * n
+        # При новом подключении число сенсоров определяется заново первым кадром.
+        rig.engine.on_source_status(kind=None, connected=False)
+        rig.engine.on_source_status(kind="serial", connected=True)
+        new_values = values[:n-1] if n > 1 else [1569, 4095]
+        rig.esp32_pose(new_values, 1)
+        assert [ch.raw for ch in rig.engine.channels] == new_values
+        assert len(rig.engine.bits) == len(new_values)
     finally:
         rig.storage.close()
 
 
 @pytest.mark.parametrize("interruption", ["clock-reset", "reconnect", "delivery-gap"])
-def test_esp32_hold_and_recovery_without_automatic_audio(tmp_path, interruption):
-    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=1)
-    bent, neutral = [1000], [300]
+@pytest.mark.parametrize("n", range(1, 7))
+def test_esp32_hold_and_recovery_without_automatic_audio(tmp_path, interruption, n):
+    rig = Rig(tmp_path, serial_format="esp32-timestamp", n_channels=n)
+    bent = [1000 + 100 * i for i in range(n)]
+    neutral = [300 + 100 * i for i in range(n)]
     try:
         rig.esp32_pose(bent, 16)
         rig.engine.train_gesture("Сгиб")
