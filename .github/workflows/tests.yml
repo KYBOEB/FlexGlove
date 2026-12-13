@@ -51,6 +51,12 @@ jobs:
       - name: Navigation wait regression and broken navigation control
         timeout-minutes: 2
         run: python ../tools/qa_navigation_wait.py
+      - name: Atomic DOM fixtures and negative controls
+        timeout-minutes: 2
+        run: python ../tools/qa_dom_fixtures.py
+      - name: ESP32 serial format, 1-6 sensors, CSV and replay (loopback)
+        timeout-minutes: 3
+        run: python ../tools/qa_esp32_stream.py
       - name: Laptop layout, browser zoom and scrollable dialogs
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke
@@ -67,6 +73,7 @@ jobs:
           path: |
             docs/analysis/img/review-regressions/*.json
             docs/analysis/img/review-regressions/*.png
+            docs/analysis/img/review-regressions/esp32-stream/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

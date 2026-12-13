@@ -216,6 +216,7 @@
             <button class="ghost" id="serialRefresh">Обновить</button>
             <button id="serialConnect">Подключить</button>
           </div>
+          <p class="hint" id="serialFormatHint">Для ESP32_Glove_Sensor выберите «Время ESP32 + сенсоры»: первое число — время, затем от 1 до 6 сенсоров. «Только сенсоры» — для прежних устройств без времени. Выбор сохраняется после подключения.</p>
         </div>
         <div class="src-panel" data-panel="mock" hidden>
 
@@ -227,6 +228,7 @@
         <div class="status-box">
           <div><span class="dot" id="srcDot"></span> <b id="srcName">Не подключено</b></div>
           <div class="muted" id="srcMsg"></div>
+          <div class="muted" id="serialStatus" hidden></div>
           <button class="ghost small" id="disconnectBtn">Отключить</button>
         </div>
 

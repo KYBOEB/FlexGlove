@@ -9,6 +9,11 @@ from flexglove.parser import parse_message
     (b"0;1\r\n", 0, (1,)),
     (b"50;0;2;3;4;5;6\n", 50, (0, 2, 3, 4, 5, 6)),
     ("4294967295;213.5", 4294967295, (213.5,)),
+    (b"174400;1569\r\n", 174400, (1569,)),
+    (b"207250;3759;4095\r\n", 207250, (3759, 4095)),
+    (b"50;1;2;3\n", 50, (1, 2, 3)),
+    (b"50;1;2;3;4\r\n", 50, (1, 2, 3, 4)),
+    (b"50;1;2;3;4;5\n", 50, (1, 2, 3, 4, 5)),
 ])
 def test_esp32_timestamp_is_separate_from_sensor_values(line, timestamp, values):
     frame, = parse_message(line, serial_format="esp32-timestamp")
@@ -18,7 +23,7 @@ def test_esp32_timestamp_is_separate_from_sensor_values(line, timestamp, values)
 
 
 @pytest.mark.parametrize("line", [
-    b"50\r\n", b"50;1;2\n", b"50;1;2;3;4;5\n", b"50;1;2;3;4;5;6;7\n",
+    b"50\r\n", b"50;1;2;3;4;5;6;7\n",
     b"50;1;;3;4;5;6\n", b"50;1;2;3;4;5;\n", b"50;1;\n", b";1\n",
     b"-1;213\n", b"0.1;213\n", b"4294967296;213\n", b"50;nan\n",
     b"50;" + b"9" * 400 + b"\n", b"50;1\xff\n", b"50;1 2\n",

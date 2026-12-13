@@ -180,6 +180,11 @@
     $("#srcDot").className = "dot" + (connected && !chans.some(c => c.stale) ? " ok" : src.kind ? " wait" : "");
     $("#srcName").textContent = connected ? (src.name || "Подключено") : "Не подключено";
     $("#srcMsg").textContent = src.message || "";
+    $("#serialStatus").hidden = src.kind !== "serial";
+    if (src.kind === "serial") {
+      const format = S.serial_format === "esp32-timestamp" ? "Время ESP32 + сенсоры" : "Только сенсоры";
+      $("#serialStatus").textContent = `Активный формат: ${format} · Сенсоров: ${n || "ожидание первого отсчёта"}`;
+    }
     $("#disconnectBtn").disabled = !src.kind;
     $("#dbgRate").textContent = S.stats.rate;
     $("#dbgTotal").textContent = `${S.stats.total} / ${S.stats.unparsed}`;

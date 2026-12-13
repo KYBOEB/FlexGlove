@@ -174,7 +174,7 @@ def _parse_esp32_line(data: bytes | bytearray | str) -> Frame | None:
         return None
     t_ms = int(match[1])
     values = tuple(float(value) for value in match[2].split(b";"))
-    if t_ms >= 2**32 or len(values) not in (1, 6) or not all(map(isfinite, values)):
+    if t_ms >= 2**32 or not 1 <= len(values) <= 6 or not all(map(isfinite, values)):
         return None
     return Frame(kind="values", values=values, t_ms=t_ms, fmt="esp32-timestamp")
 

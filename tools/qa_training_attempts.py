@@ -67,20 +67,41 @@ def main():
                 if mode == "before":
                     gate["pending"] = (route, None)
                 elif mode == "after":
+                    cancel_on_start = gate.pop("cancel_on_start", False)
+                    point = None
+                    if cancel_on_start:
+                        # Статус «Начало записи…» уже мог сдвинуть кнопку после train-click.
+                        point = page.evaluate("""() => {
+                          const button=document.querySelector('#gestureClose');
+                          if(!button || button.disabled)throw Error('Cancel button unavailable');
+                          const box=button.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
+                          if(!box.width || !box.height || document.elementFromPoint(x,y)?.closest('button')!==button)
+                            throw Error('Cancel button is not reachable at its current center');
+                          window.__qaCancelClick=null;
+                          button.addEventListener('click',event=>{
+                            window.__qaCancelClick={target:event.target.id,isTrusted:event.isTrusted,
+                              timeStamp:event.timeStamp,dialog:window.__qaDialog()};
+                          },{capture:true,once:true});
+                          return {x,y};
+                        }""")
+                        # Перенос курсора и press выполняются до старта секундного окна.
+                        # Настоящий click возникнет только на release ПОСЛЕ принятия POST.
+                        page.mouse.move(**point)
+                        page.mouse.down()
                     accepted_at = time.monotonic()
                     response = route.fetch()
                     gate["pending"] = (route, response)
-                    close_box = gate.pop("cancel_on_start", None)
-                    if close_box:
-                        assert response.json()["training"]["attempt_id"] == requests[-1]["attempt_id"]
-                        # Locator.click может ждать два GPU-кадра дольше всей секундной записи.
-                        # Координаты неподвижной кнопки сняты ДО старта; отправляем настоящий
-                        # mouse click сразу после принятого POST, без RAF-ожидания и повторов.
-                        point = {"x":close_box["x"]+close_box["width"]/2,
-                                 "y":close_box["y"]+close_box["height"]/2}
-                        timing.append({"case":"cancel_after_accept", "attempt_id":requests[-1]["attempt_id"],
-                                       "accepted_elapsed_s":time.monotonic()-accepted_at, "click":point})
-                        page.mouse.click(**point)
+                    if point:
+                        row = {"case":"cancel_after_accept", "attempt_id":requests[-1]["attempt_id"],
+                               "accepted_elapsed_s":time.monotonic()-accepted_at, "click":point}
+                        timing.append(row)
+                        # Даже чтение response.json() — дополнительный IPC: только после release.
+                        page.mouse.up()
+                        row["release_elapsed_s"] = time.monotonic() - accepted_at
+                        row["up_duration_s"] = row["release_elapsed_s"] - row["accepted_elapsed_s"]
+                        body = response.json()
+                        assert body["training"]["attempt_id"] == requests[-1]["attempt_id"]
+                        assert row["release_elapsed_s"] < body["thresholds"]["train_s"], row
                 elif mode == "error":
                     route.fulfill(status=409, json={"detail": "QA: ошибка старта",
                                                    "attempt_id": requests[-1]["attempt_id"]})
@@ -209,10 +230,15 @@ def main():
 
             open_dialog([.3] * 5)
             gate["mode"] = "after"
-            gate["cancel_on_start"] = page.locator("#gestureClose").bounding_box()
-            with page.expect_response(lambda r: r.url.endswith('/api/gestures/cancel')):
+            gate["cancel_on_start"] = True
+            with page.expect_response(lambda r: r.url.endswith('/api/gestures/cancel')) as cancel_response:
                 page.locator("#gestureTrain").click()
             cancelled = requests[-1]["attempt_id"]
+            assert cancel_response.value.request.post_data_json["attempt_id"] == cancelled
+            click = page.evaluate("window.__qaCancelClick")
+            timing[-1]["event"] = click
+            assert click["isTrusted"] and click["target"] == "gestureClose", click
+            assert click["dialog"]["started"] and click["dialog"]["attemptId"] == cancelled, click
             page.locator("#gestureDialog").wait_for(state="hidden")
             page.wait_for_timeout(1200)
             gs = preview.state(page)["gesture_system"]
