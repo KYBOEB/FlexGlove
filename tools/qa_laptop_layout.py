@@ -207,6 +207,18 @@ def reachable(page, selector, baseline):
         assert box["y"] >= 0 and box["y"] + box["height"] <= page.evaluate("innerHeight"), (selector, box)
 
 
+def table_scroll_state(page, *, reset=False):
+    # Регион постоянный и уже отрисован. Locator.evaluate заново ожидает selector
+    # в utility world, что на Windows могло зависнуть до чтения самого значения.
+    # Отсутствие региона остаётся ошибкой, а не поводом пропустить проверку.
+    return page.evaluate("""reset => {
+      const e=document.querySelector('.table-scroll');
+      if(!e)throw Error('Table scroll region is missing');
+      if(reset)e.scrollLeft=0;
+      return {overflow:e.scrollWidth>e.clientWidth,left:e.scrollLeft};
+    }""", reset)
+
+
 def long_values(page):
     # Только текстовые поля браузерной фикстуры, без записи в БД/подключения COM.
     page.evaluate("""() => {
@@ -344,13 +356,13 @@ def main():
                                 page.locator('#chBody').scroll_into_view_if_needed()
                                 capture(page,rows,tag+'-channel-table',args.baseline)
                                 region=page.locator('.table-scroll').first
-                                if not args.baseline and region.evaluate('e=>e.scrollWidth>e.clientWidth'):
+                                if not args.baseline and table_scroll_state(page)['overflow']:
                                     region.focus()
                                     page.keyboard.press('ArrowRight')
                                     page.wait_for_timeout(150)
-                                    assert region.evaluate('e=>e.scrollLeft>0')
+                                    assert table_scroll_state(page)['left']>0
                                     assert page.evaluate('scrollX')==0
-                                    region.evaluate('e=>e.scrollLeft=0')
+                                    assert table_scroll_state(page, reset=True)['left']==0
                         if args.baseline:
                             continue
                         if not args.visual_only:

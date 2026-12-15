@@ -3,7 +3,7 @@ import json
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
-from qa_laptop_layout import dom_fixture, patch_dom
+from qa_laptop_layout import dom_fixture, patch_dom, table_scroll_state
 
 
 def main():
@@ -42,6 +42,23 @@ def main():
             else:
                 raise AssertionError("Неприменённое изменение пропущено")
             checks.append("unchanged_final_state_fails")
+            page.set_content('<div class="table-scroll" style="width:100px;overflow-x:auto"><div style="width:500px;height:20px"></div></div>')
+            page.evaluate("window.requestAnimationFrame=()=>0")
+            assert table_scroll_state(page) == {"overflow": True, "left": 0}
+            page.evaluate("document.querySelector('.table-scroll').scrollLeft=50")
+            assert table_scroll_state(page)["left"] == 50
+            assert table_scroll_state(page, reset=True) == {"overflow": True, "left": 0}
+            page.evaluate("document.querySelector('.table-scroll > div').style.width='50px'")
+            assert table_scroll_state(page) == {"overflow": False, "left": 0}
+            checks.append("table_scroll_reads_and_reset_without_raf")
+            page.evaluate("document.querySelector('.table-scroll').remove()")
+            try:
+                table_scroll_state(page)
+            except PlaywrightError as error:
+                assert "Table scroll region is missing" in str(error)
+            else:
+                raise AssertionError("Отсутствующий регион прокрутки пропущен")
+            checks.append("missing_table_scroll_region_fails")
         finally:
             browser.close()
     print(json.dumps(checks), flush=True)
