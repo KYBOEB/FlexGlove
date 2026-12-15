@@ -167,6 +167,10 @@ def test_wizard_api_real_stream(tmp_path):
         assert c.post("/api/calibration/wizard/open?duration=0.6").status_code == 200
         feed([200] * 5)
         wait(c, lambda s: s["wizard"]["step"] == "open_done")
+        feed([550, 550, 550, 550, 200])
+        assert c.post("/api/calibration/wizard/middle?duration=0.6").status_code == 200
+        feed([550, 550, 550, 550, 200])
+        wait(c, lambda s: s["wizard"]["step"] == "middle_done")
         feed([900, 900, 900, 900, 200])
         c.post("/api/calibration/wizard/fist?duration=0.6")
         feed([900, 900, 900, 900, 200])

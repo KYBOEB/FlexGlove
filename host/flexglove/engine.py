@@ -24,6 +24,7 @@ from .dsp.recognizers import CommandRecognizer, Role, armed_bindings, normalize_
 from .control import LINK_TIMEOUT_S, GripController
 from .parser import IMU_FIELDS, Frame, SerialFormat, describe_raw, parse_message
 from .dsp import presets
+from .dsp.calibration import Calibration, TWO_POINT, THREE_POINT
 from .dsp.segmentation import HandSegmenter
 from .imu import DEFAULT_MOUNT, MOUNT_PRESETS, ImuTracker
 from .processing import CalibrationCapture, ChannelProcessor, MIN_CAL_SPAN
@@ -86,7 +87,7 @@ class Engine:
             self.pipeline_setting = {"preset": presets.DEFAULT_PRESET}
             self.pipeline_config = presets.resolve(presets.DEFAULT_PRESET)
         self.capture: CalibrationCapture | None = None
-        self.wizard = CalibrationWizard()          # мастер калибровки «ладонь → кулак → итог» (этап 4б)
+        self.wizard = CalibrationWizard()          # три индивидуальных уровня АЦП → итог
         self.last_calibration: dict[str, Any] | None = None
 
         self.controller = GripController()
@@ -339,13 +340,13 @@ class Engine:
         if (self.wizard.step != "idle" or self.wizard.capture) and (not link_ok or
                 any(ch.count and now - ch.last_update > .15 for ch in self.channels)):
             self.wizard.reset()
-            self._event("calibration", "Замеры сброшены: разрыв потока. Повторите обе позы", source="system")
+            self._event("calibration", "Замеры сброшены: разрыв потока. Повторите три позы", source="system")
         if self.capture is not None and self.capture.done(now):
             self._finish_calibration()
         if self.wizard.update(now):
             self._dirty = True
             if self.wizard.step == "review":
-                bad = [i + 1 for i, r in enumerate(self.wizard.summary()) if r["grade"] in ("flat", "no_data")]
+                bad = [i + 1 for i, r in enumerate(self.wizard.summary()) if r["grade"] not in ("good", "weak")]
                 self._event("calibration", "Калибровка: замеры готовы — проверьте итог и нажмите «Сохранить»"
                             + (f"; каналы без сигнала: {', '.join(f'S{i}' for i in bad)}" if bad else ""), source="system")
         # D-35: прежние ARM/hold/light не распознаются параллельно с аудиожестами.
@@ -357,7 +358,7 @@ class Engine:
         context = {"profile": profile, "channels": [
             {"id": f"tag:{self.tag_order[i]}" if i < len(self.tag_order) else f"slot:{i}",
              "finger": self.finger_map[i] if i < len(self.finger_map) else None,
-             "calibration": {"open": ch.cal.open, "fist": ch.cal.fist}}
+             "calibration": ch.cal.context()}
             for i, ch in enumerate(self.channels)], "hand": self.hand,
             "pipeline": self.pipeline_config, "normalization": "fixed-linear-v1"}
         selected = list(range(len(self.channels)))
@@ -366,9 +367,10 @@ class Engine:
             context["pose_version"] = JOINT_VERSION
             context["channels"] = [
                 {"id": f"tag:{self.tag_order[i]}" if i < len(self.tag_order) else f"slot:{i}",
-                 **self.joint_map[i], "calibration": {"open": self.channels[i].cal.open,
-                                                      "fist": self.channels[i].cal.fist}}
+                 **self.joint_map[i], "calibration": self.channels[i].cal.context()}
                 for i in selected if i < len(self.channels)]
+        if any(self.channels[i].cal.version != TWO_POINT for i in selected if i < len(self.channels)):
+            context["normalization"] = "fixed-piecewise-v1"
         if not self.source_info.get("connected") or self.mode != "values" or not self.channels:
             return None, context, None, "Нужен подключённый источник непрерывных значений АЦП"
         if self.capture or self.wizard.capture or self.wizard.step != "idle" or self.imu_tracker.capture is not None:
@@ -486,6 +488,10 @@ class Engine:
 
     def start_calibration(self, target: str, duration: float = 1.5) -> None:
         self._require_real_calibration()
+        if any(ch.cal.version != TWO_POINT for ch in self.channels):
+            raise RuntimeError("Трёхточечную шкалу меняйте только через полный мастер калибровки")
+        if self.wizard.capture or self.wizard.step != "idle":
+            raise RuntimeError("Сначала завершите или отмените мастер калибровки")
         if target not in ("open", "fist"):
             raise ValueError("target должен быть open или fist")
         if self.mode != "values" or not self.channels:
@@ -517,6 +523,8 @@ class Engine:
     # ---------- мастер калибровки ----------
     def wizard_start(self, target: str, duration: float | None = None) -> None:
         self._require_real_calibration()
+        if self.capture is not None:
+            raise RuntimeError("Дождитесь окончания двухточечного замера")
         if self.mode != "values" or not self.channels:
             raise RuntimeError("Калибровка возможна только при потоке значений АЦП — подключите перчатку")
         if (not self.source_info.get("connected") or not any(ch.count for ch in self.channels)
@@ -528,13 +536,17 @@ class Engine:
 
     def wizard_save(self) -> dict:
         self._require_real_calibration()
-        opens, fists = self.wizard.levels()
+        opens, middles, fists = self.wizard.levels()
         rows = self.wizard.summary()
         accepted = [i for i, r in enumerate(rows) if r["grade"] in ("good", "weak")]
         if not accepted:
-            raise RuntimeError("Нет качественных замеров. Рабочая калибровка сохранена; повторите обе позы")
+            raise RuntimeError("Нет качественных замеров. Рабочая калибровка сохранена; повторите три позы")
+        if (not self.source_info.get("connected") or len(rows) != len(self.channels)
+                or any(not ch.count or self.clock() - ch.last_update > .15 for ch in self.channels)):
+            self.wizard.reset()
+            raise RuntimeError("Нет свежих данных. Повторите три позы после восстановления связи")
         cal = self.storage.get("calibration", {"open": [], "fist": []})
-        for key, levels in (("open", opens), ("fist", fists)):
+        for key, levels in (("open", opens), ("middle", middles), ("fist", fists)):
             saved = list(cal.get(key, []))
             saved.extend([None] * max(0, len(levels) - len(saved)))
             for i in accepted:
@@ -545,6 +557,12 @@ class Engine:
         for i in accepted:
             quality[i] = rows[i]["grade"]
         cal["quality"] = quality
+        for key, values in (("versions", [THREE_POINT] * len(rows)), ("details", rows)):
+            saved = list(cal.get(key, []))
+            saved.extend([None] * max(0, len(rows) - len(saved)))
+            for i in accepted:
+                saved[i] = values[i]
+            cal[key] = saved
         self.storage.put("calibration", cal)
         self._load_calibration()
         valid = sum(1 for c in self.channels if c.cal.valid)
@@ -563,15 +581,19 @@ class Engine:
                 "fist": [REST[i % 5] + BEND_DELTA[i % 5] for i in range(MAX_CHANNELS)]}
                if self.source_info.get("kind") == "mock" else self.storage.get("calibration", {}))
         for i, ch in enumerate(self.channels):
-            o, f = cal.get("open", []), cal.get("fist", [])
-            ch.cal.open = o[i] if i < len(o) else None
-            ch.cal.fist = f[i] if i < len(f) else None
+            def level(key, default=None):
+                values = cal.get(key, [])
+                return values[i] if i < len(values) and values[i] is not None else default
+            ch.cal = Calibration(open=level("open"), fist=level("fist"), middle=level("middle"),
+                                 version=level("versions", TWO_POINT))
 
     def reset_calibration(self) -> None:
         self._require_real_calibration()
+        self.capture = None
+        self.wizard.reset()
         self.storage.put("calibration", {"open": [], "fist": []})
         for ch in self.channels:
-            ch.cal.open = ch.cal.fist = None
+            ch.cal = Calibration()
             ch.auto_rest, ch.auto_max_dev, ch._rest_samples = None, 0.0, []
         self._event("calibration", "Калибровка сброшена — снова автокалибровка", source="system")
 
@@ -749,7 +771,7 @@ class Engine:
                 "bit": self.bits[i] if i < len(self.bits) and (ch.count or self.mode == "bits") else None,
                 "stale": ch.stale(now) if self.mode == "values" else False,
                 "mode": ch.mode if self.mode == "values" else "bits",
-                "cal": {"open": ch.cal.open, "fist": ch.cal.fist, "valid": ch.cal.valid},
+                "cal": {**ch.cal.context(), "valid": ch.cal.valid},
                 "quality": ("uncalibrated" if not ch.cal.valid else "weak" if abs(ch.cal.fist - ch.cal.open) < 60
                             else quality[i] or "good"),
                 "rest": round(ch.auto_rest, 1) if ch.auto_rest is not None else None,   # уровень покоя автокалибровки

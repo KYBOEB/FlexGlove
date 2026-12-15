@@ -7,21 +7,40 @@
 from __future__ import annotations
 
 import statistics
+import math
 from dataclasses import dataclass
 
 MIN_CAL_SPAN = 15.0         # ручная калибровка с меньшим размахом считается неудачной (≈ 5 СКО шума)
 MIN_AUTO_SPAN = 30.0        # автокалибровка включается, когда отклонение от покоя ≥ 30 единиц (≈ 10 СКО)
 AUTO_REST_SAMPLES = 25      # первые ~0,5 с после подключения считаем «ладонь раскрыта»
+TWO_POINT = "two-point-v1"
+THREE_POINT = "three-point-v1"
 
 
 @dataclass
 class Calibration:
     open: float | None = None   # значение при разогнутом пальце
     fist: float | None = None   # значение при согнутом пальце
+    middle: float | None = None
+    version: str = TWO_POINT
 
     @property
     def valid(self) -> bool:
-        return self.open is not None and self.fist is not None and abs(self.fist - self.open) >= MIN_CAL_SPAN
+        if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (self.open, self.fist)):
+            return False
+        if self.version == TWO_POINT:
+            return abs(self.fist - self.open) >= MIN_CAL_SPAN
+        if self.version != THREE_POINT or not isinstance(self.middle, (int, float)) or not math.isfinite(self.middle):
+            return False
+        a, b = self.middle - self.open, self.fist - self.middle
+        return a * b > 0 and min(abs(a), abs(b)) >= MIN_CAL_SPAN
+
+    def context(self) -> dict:
+        # Старые эталоны сравниваются с прежней формой контекста, без миграции.
+        result = {"open": self.open, "fist": self.fist}
+        if self.version != TWO_POINT:
+            result.update(version=self.version, middle=self.middle)
+        return result
 
 
 class AutoCalibrator:

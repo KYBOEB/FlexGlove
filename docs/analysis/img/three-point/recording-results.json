@@ -1,0 +1,22 @@
+{
+  "source": "recording_2_resistance.xlsx",
+  "source_sha256": "20ee5271e8dc1fcba7d404c58084cb967df8c52106bd22be2725818de1334792",
+  "samples": 412,
+  "time_s": [
+    0,
+    20.55
+  ],
+  "raw_adc": [
+    0,
+    462
+  ],
+  "recording_calibration_adc_only": [
+    0,
+    88.5,
+    259
+  ],
+  "pipeline_unchanged": true,
+  "max_difference_percentage_points": 15.793782723768942,
+  "mean_absolute_difference_percentage_points": 3.8363001339522995,
+  "physical_angle_accuracy": "not measured"
+}

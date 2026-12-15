@@ -214,6 +214,7 @@ body.on-hand main { padding: 0; max-width: none; }
 .wz-steps span.on { background: var(--accent-soft); color: var(--accent); }
 .wz-body { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 24px; align-items: center; min-height: 220px; }
 #wzReview { grid-template-columns: 1fr; align-items: start; }
+.wz-table { min-width: 720px; }
 .wz-hand { width: 150px; height: auto; }
 .wz-title { font-size: 28px; font-weight: 700; }
 .wz-sub { color: var(--muted); margin: 6px 0 12px; line-height: 1.45; }
@@ -223,7 +224,7 @@ body.on-hand main { padding: 0; max-width: none; }
 .grade { padding: 2px 8px; border-radius: 12px; font-family: "Segoe UI", sans-serif; font-size: 12.5px; white-space: nowrap; }
 .grade.good { background: #e3f6ea; color: var(--ok); }
 .grade.weak { background: #fff3d6; color: #a36c00; }
-.grade.flat, .grade.no_data { background: #fde7e7; color: var(--bad); }
+.grade.flat, .grade.no_data, .grade.non_monotonic, .grade.short_segment, .grade.noisy { background: #fde7e7; color: var(--bad); }
 
 .advanced summary { list-style: none; cursor: pointer; }
 .advanced summary h2 { display: inline; }

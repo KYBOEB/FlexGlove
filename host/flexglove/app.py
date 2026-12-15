@@ -313,9 +313,9 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
                 "angles": state.source.angle_target}
 
     # ---------- калибровка ----------
-    # мастер калибровки: шаг 1 — ладонь, шаг 2 — кулак, шаг 3 — итог → сохранить или повторить
+    # Мастер: прямо → промежуточно → комфортный полный сгиб → итог.
     @app.post("/api/calibration/wizard/{target}")
-    async def wizard_step(target: Literal["open", "fist"], duration: float | None = None):
+    async def wizard_step(target: Literal["open", "middle", "fist"], duration: float | None = None):
         if duration is not None and not 0.5 <= duration <= 10:
             raise HTTPException(400, "Длительность замера — от 0,5 до 10 с")
         try:
