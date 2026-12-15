@@ -63,6 +63,9 @@ jobs:
       - name: Six sensors, learned poses, effects and calibration (simulated data)
         timeout-minutes: 5
         run: python ../tools/qa_six_sensors.py
+      - name: Three-point scale, charts, old references and restart (replay)
+        timeout-minutes: 3
+        run: python ../tools/qa_three_point.py
       - name: Six sensor layout and real browser zoom
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke --joints
@@ -74,6 +77,7 @@ jobs:
             docs/analysis/img/review-regressions/*.json
             docs/analysis/img/review-regressions/*.png
             docs/analysis/img/review-regressions/esp32-stream/
+            docs/analysis/img/review-regressions/three-point/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

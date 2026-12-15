@@ -114,7 +114,7 @@
         const cur = bendMode ? (last.bend || [])[i] : (last.filt[i] ?? last.raw[i]);
         ctx.fillText(cur == null ? "—" : bendMode ? `${Math.round(cur * 100)} %` : Math.round(cur).toString(), W - padR + 12, top + 40);
         ctx.fillStyle = "#6b7489"; ctx.font = "11px sans-serif";
-        ctx.fillText(bendMode ? "сгиб" : (this.cal[i] && this.cal[i].open != null && this.cal[i].fist != null ? "ед. АЦП · шкала по калибровке" : "ед. АЦП"),
+        ctx.fillText(bendMode ? (this.cal[i]?.version === "three-point-v1" ? "отн. сгиб" : "сгиб") : (this.cal[i] && this.cal[i].open != null && this.cal[i].fist != null ? "ед. АЦП · шкала по калибровке" : "ед. АЦП"),
           W - padR + 12, top + 56);
       }
       // ось времени

@@ -394,7 +394,7 @@ def main():
                             capture(page, rows, tag+"-calibration", False)
                             patch_dom(page, [
                                 ["#wzPose", "hidden", True], ["#wzReview", "hidden", False],
-                                ["#wzRows", "innerHTML", '<tr><td>S1</td><td>указательный</td><td>123456</td><td>123456</td><td>123456</td><td>123456</td><td>хорошо</td></tr>'],
+                                ["#wzRows", "innerHTML", '<tr><td>S1</td><td>указательный</td><td>123456</td><td>123456</td><td>123456</td><td>123456 / 123456</td><td>123456</td><td>хорошо</td></tr>'],
                                 ["#wzSave", "hidden", False],
                             ])
                             reachable(page,"#wzSave",False)

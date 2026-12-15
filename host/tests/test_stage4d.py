@@ -40,7 +40,9 @@ def test_source_switch_keeps_real_calibration_and_resets_processing(tmp_path):
         else:
             assert [c.cal.open for c in e.channels] == real['open']
             e.start_calibration('open')
-            e.wizard_start('open')
+            with pytest.raises(RuntimeError, match="двухточечного замера"):
+                e.wizard_start('open')
+            assert e.capture is not None and e.wizard.step == 'idle'
         assert e.storage.get('calibration') == real
         e.on_source_status(connected=False, kind=None)
 

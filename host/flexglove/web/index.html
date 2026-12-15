@@ -291,7 +291,8 @@
 </div>
 <div class="modal" id="wizard" hidden>
   <div class="modal-box wizard-box">
-    <div class="wz-steps"><span data-step="1">1. Ладонь</span><span data-step="2">2. Кулак</span><span data-step="3">3. Итог</span></div>
+    <div class="wz-steps"><span data-step="1">1. Прямо</span><span data-step="2">2. Промежуточно</span><span data-step="3">3. Полный сгиб</span><span data-step="4">4. Итог</span></div>
+    <p class="hint">Относительный сгиб: 0 / 50 / 100%. Углы независимо не измерены. Пределы суставов модели различаются. Сохранение новой шкалы требует явного переобучения жестов.</p>
     <div class="wz-body" id="wzPose">
       <svg id="wzHand" class="wz-hand"></svg>
       <div class="wz-text">
@@ -304,7 +305,7 @@
     <div class="wz-body" id="wzReview" hidden>
       <div class="table-scroll" role="region" aria-label="Результаты калибровки" tabindex="0">
       <table class="ch-table wz-table">
-        <thead><tr><th>Канал</th><th>Палец</th><th>Ладонь</th><th>Кулак</th><th>Размах</th><th>Шум</th><th>Оценка</th></tr></thead>
+        <thead><tr><th>Канал</th><th>Сустав / палец</th><th>0% АЦП</th><th>50% АЦП</th><th>100% АЦП</th><th>Участки АЦП</th><th>Шум</th><th>Оценка</th></tr></thead>
         <tbody id="wzRows"></tbody>
       </table>
       </div>

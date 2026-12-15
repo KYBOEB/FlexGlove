@@ -1,36 +1,32 @@
-"""Мастер калибровки (этап 4б, P1): «ладонь раскрыта — 3 с» → «кулак — 3 с» → итог по каждому каналу.
+"""Три независимо измеренных медианы сырых АЦП: прямо → промежуточно → полный сгиб.
 
-Мастер ничего не сохраняет сам: после двух замеров он показывает по каждому каналу уровни «ладонь» и «кулак»,
-размах, шум и оценку, а сохраняет только по кнопке «Сохранить» (Engine.wizard_save). «Повторить» начинает заново.
-
-Что считается:
-- уровень позы — медиана отфильтрованных значений за время замера (медиана не боится редких выбросов);
-- шум — робастный разброс сырых значений: 1,4826 · медиана |x − медиана| (для нормального шума это СКО,
-  выбросы до ±30 ед. его почти не меняют); берётся больший из двух замеров;
-- размах = кулак − ладонь (может быть отрицательным: у части сенсоров при сгибе АЦП падает).
-
-Оценка канала:
-- «не меняется — проверьте сенсор» (flat): |размах| < MIN_CAL_SPAN (15 ед. ≈ 5 СКО шума) — замер
-  такого канала не заменяет сохранённые рабочие уровни;
-- «слабый сигнал» (weak): |размах| < max(WEAK_SPAN, WEAK_SNR · шум) — работает, но сгиб будет шумным;
-- «хорошо» (good) — иначе.
+Каждая поза — 3 с свежего потока. Подготовкой управляет клиент. Шум — 1,4826 MAD,
+максимум по трём позам. Оба участка должны быть монотонны, не короче MIN_CAL_SPAN
+и не меньше MIN_SNR шумов. Пограничные, но различимые участки получают weak.
+Точки не подставляются и не передвигаются. Сохранение — только Engine.wizard_save.
+Это относительная шкала 0/50/100%, не измерение физических углов.
 """
 from __future__ import annotations
 
 import statistics
+import math
 
-from .dsp.calibration import MIN_CAL_SPAN
+from .dsp.calibration import MIN_CAL_SPAN, THREE_POINT
 
 CAPTURE_S = 3.0          # длительность замера каждой позы
 WEAK_SPAN = 60.0         # ед. АЦП: меньше — «слабый сигнал» (у прототипа размах сотни единиц)
 WEAK_SNR = 10.0          # размах меньше 10 шумов — тоже «слабый сигнал»
 MIN_SAMPLES = 10         # меньше отсчётов за замер — канал «нет данных»
+MIN_SNR = 5.0           # каждый участок должен быть различим на фоне шума
 
 GRADE_TEXT = {
     "good": "хорошо",
     "weak": "слабый сигнал",
     "flat": "не меняется — проверьте сенсор",
     "no_data": "нет данных — проверьте связь",
+    "non_monotonic": "промежуточный уровень вне диапазона — повторите три позы",
+    "short_segment": "малый диапазон участка — повторите три позы",
+    "noisy": "шум перекрывает участок — повторите три позы",
 }
 
 
@@ -63,6 +59,9 @@ class _Capture:
         if not self.started < now <= self.started + self.duration + 1e-9:
             return
         if i < len(self.raw):
+            if not all(x is not None and math.isfinite(x) for x in (raw, filtered)):
+                self.broken[i] = True
+                return
             times = self.times[i]
             if times and now <= times[-1]:
                 return
@@ -83,31 +82,34 @@ class _Capture:
             ok = (len(flt) >= MIN_SAMPLES and not self.broken[i] and times
                   and times[-1] - times[0] >= self.duration * .85
                   and self.started + self.duration - times[-1] <= .15)
-            out.append({"level": statistics.median(flt) if ok else None, "noise": robust_std(raw), "n": len(flt)})
+            out.append({"level": statistics.median(raw) if ok else None, "noise": robust_std(raw), "n": len(raw)})
         return out
 
 
 class CalibrationWizard:
-    """Состояния: idle → (замер open) → open_done → (замер fist) → review → сохранение или повтор."""
+    """idle → open_done → middle_done → review; замеры и сохранение разделены."""
 
     def __init__(self) -> None:
         self.reset()
 
     def reset(self) -> None:
-        self.step = "idle"                  # idle | open_done | review
+        self.step = "idle"                  # idle | open_done | middle_done | review
         self.capture: _Capture | None = None
         self.results: dict[str, list[dict]] = {}
 
     # ---------- замер ----------
     def start(self, target: str, n_channels: int, now: float, duration: float = CAPTURE_S) -> None:
-        if target not in ("open", "fist"):
-            raise ValueError("Поза должна быть open (ладонь) или fist (кулак)")
-        if target == "fist" and "open" not in self.results:
-            raise RuntimeError("Сначала шаг 1 — ладонь раскрыта")
+        if target not in ("open", "middle", "fist"):
+            raise ValueError("Поза должна быть open, middle или fist")
+        if self.capture is not None:
+            raise RuntimeError("Дождитесь окончания текущего замера или отмените его")
+        if target != "open" and self.step != {"middle": "open_done", "fist": "middle_done"}[target]:
+            raise RuntimeError("Измерьте по порядку: прямое положение → промежуточное → полный сгиб")
         if n_channels < 1:
             raise RuntimeError("Калибровка возможна только при потоке значений АЦП")
         if target == "open":
             self.results = {}
+            self.step = "idle"
         self.capture = _Capture(target, n_channels, now, duration)
 
     @property
@@ -125,7 +127,7 @@ class CalibrationWizard:
             return False
         self.capture = None
         self.results[cap.target] = cap.result()
-        self.step = "review" if cap.target == "fist" else "open_done"
+        self.step = "review" if cap.target == "fist" else cap.target + "_done"
         return True
 
     # ---------- итог ----------
@@ -133,27 +135,41 @@ class CalibrationWizard:
         if self.step != "review":
             return []
         rows = []
-        for o, f in zip(self.results["open"], self.results["fist"]):
+        for o, m, f in zip(self.results["open"], self.results["middle"], self.results["fist"]):
             span = f["level"] - o["level"] if o["level"] is not None and f["level"] is not None else None
-            noise = max(o["noise"], f["noise"])
-            g = grade(span, noise)
+            noise = max(o["noise"], m["noise"], f["noise"])
+            a = m["level"] - o["level"] if m["level"] is not None and o["level"] is not None else None
+            b = f["level"] - m["level"] if f["level"] is not None and m["level"] is not None else None
+            if span is None or a is None or b is None:
+                g = "no_data"
+            elif abs(span) < MIN_CAL_SPAN:
+                g = "flat"
+            elif a * b <= 0:
+                g = "non_monotonic"
+            elif min(abs(a), abs(b)) < MIN_CAL_SPAN:
+                g = "short_segment"
+            elif min(abs(a), abs(b)) < MIN_SNR * noise:
+                g = "noisy"
+            else:
+                g = "weak" if "weak" in (grade(a, noise), grade(b, noise)) else "good"
             rows.append({
-                "open": None if o["level"] is None else round(o["level"], 1),
-                "fist": None if f["level"] is None else round(f["level"], 1),
-                "span": None if span is None else round(span, 1),
-                "noise": round(noise, 1),
+                "version": THREE_POINT,
+                "open": o["level"], "middle": m["level"], "fist": f["level"],
+                "span": span, "segments": [a, b], "noise": noise,
+                "poses": {"open": dict(o), "middle": dict(m), "fist": dict(f)},
                 "grade": g, "grade_text": GRADE_TEXT[g],
             })
         return rows
 
-    def levels(self) -> tuple[list[float | None], list[float | None]]:
+    def levels(self) -> tuple[list[float | None], list[float | None], list[float | None]]:
         rows = self.summary()
         if not rows:
-            raise RuntimeError("Калибровка ещё не завершена: нужны оба замера")
-        return [r["open"] for r in rows], [r["fist"] for r in rows]
+            raise RuntimeError("Калибровка ещё не завершена: нужны три замера")
+        return tuple([r[key] for r in rows] for key in ("open", "middle", "fist"))
 
     def snapshot(self, now: float) -> dict:
         return {
+            "version": THREE_POINT,
             "step": self.step,
             "capturing": self.capturing,
             "progress": round(self.capture.progress(now), 2) if self.capture else None,

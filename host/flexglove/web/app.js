@@ -309,7 +309,7 @@
       const html = `<span class="pill ${mode}">${ch.stale ? "нет данных" : ch.quality === "weak" ? "слабый сигнал" : MODE_TEXT[ch.mode] || ch.mode}</span>`;
       if (td[7].innerHTML !== html) td[7].innerHTML = html;
       td[8].textContent = ch.cal.open != null || ch.cal.fist != null
-        ? `${ch.cal.open != null ? Math.round(ch.cal.open) : "—"} / ${ch.cal.fist != null ? Math.round(ch.cal.fist) : "—"}` : "—";
+        ? [ch.cal.open, ...(ch.cal.version === "three-point-v1" ? [ch.cal.middle] : []), ch.cal.fist].map(v => v == null ? "—" : v).join(" / ") : "—";
     });
     const cs = calibrationStatus(chans);
     $("#sigHint").textContent = S.mode === "values"
@@ -375,7 +375,7 @@
     if (t.context.channels.length !== S.n_channels) reasons.push("число каналов");
     else {
       if (t.context.channels.some((c, i) => c.finger !== (S.finger_map[i] ?? null))) reasons.push("соответствие пальцам");
-      if (t.context.channels.some((c, i) => c.calibration.open !== S.channels[i].cal.open || c.calibration.fist !== S.channels[i].cal.fist)) reasons.push("калибровка");
+      if (t.context.channels.some((c, i) => ["open", "middle", "fist", "version"].some(k => c.calibration[k] !== S.channels[i].cal[k]))) reasons.push("калибровка");
     }
     if (t.context.hand !== S.hand) reasons.push("рука");
     if (JSON.stringify(t.context.pipeline) !== JSON.stringify(S.pipeline.config)) reasons.push("обработка");
@@ -423,7 +423,7 @@
   }
   let gesturePreview = null, gestureDialog = null, thumbnailBusy = false;
   const thumbnails = new Map();
-  const thumbnailKey = t => JSON.stringify([t.context.pose_version || "finger-bend-v1", t.context.hand, t.context.channels.map(c => [c.finger, c.joint]), t.reference]);
+  const thumbnailKey = t => JSON.stringify([t.context.pose_version || "finger-bend-v1", t.context.hand, t.context.normalization, t.context.channels.map(c => [c.finger, c.joint, c.calibration]), t.reference]);
 
   function applyThumbnails(templates) {
     for (const t of templates) {
@@ -604,6 +604,7 @@
   }
   const OPEN_POSE = { thumb: 0, index: 0, middle: 0, ring: 0, pinky: 0 };
   const FIST_POSE = { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 };
+  const MIDDLE_POSE = { thumb: .5, index: .5, middle: .5, ring: .5, pinky: .5 };
   function openWizard() {
     if (!S || S.mode !== "values") return toast("Подключите источник значений АЦП для калибровки", true);
     WZ.open = true; WZ.phase = "intro"; WZ.interrupted = false; WZ.sawCapture = false; $("#wizard").hidden = false;
@@ -644,42 +645,48 @@
       WZ.interrupted = true;
     }
     if (w.capturing) WZ.sawCapture = true;
-    const fist = WZ.phase.endsWith("fist") || w.step === "open_done";
-    if (WZ.phase.startsWith("capture") && !w.capturing) WZ.phase = w.step === "review" ? "review" : w.step === "open_done" ? "between" : WZ.phase;
+    const target = w.capturing || (/^(count|request|capture)-/.test(WZ.phase) ? WZ.phase.split("-")[1]
+      : w.step === "middle_done" ? "fist" : w.step === "open_done" ? "middle" : "open");
+    // После POST ещё может прийти снимок прошлого шага. Кнопка следующей позы
+    // появляется только после завершения именно запрошенного замера.
+    if (WZ.phase.startsWith("capture") && !w.capturing &&
+        w.step === {open:"open_done", middle:"middle_done", fist:"review"}[target])
+      WZ.phase = w.step === "review" ? "review" : "between";
     const review = w.step === "review";
-    const step = review ? 3 : fist ? 2 : 1;
+    const step = review ? 4 : target === "fist" ? 3 : target === "middle" ? 2 : 1;
     $$(".wz-steps span").forEach((s) => s.classList.toggle("on", +s.dataset.step === step));
     $("#wzPose").hidden = review; $("#wzReview").hidden = !review;
     $("#wzGo").hidden = review || /^(count|capture|request)/.test(WZ.phase);
     $("#wzGo").disabled = !S.source?.connected;
     $("#wzSave").hidden = $("#wzRetry").hidden = !review;
     if (!review) {
-      wzHand.set(fist ? FIST_POSE : OPEN_POSE);
-      $("#wzTitle").textContent = fist ? "Сожмите пальцы в кулак и удерживайте 3 секунды" : "Выпрямите пальцы и удерживайте 3 секунды";
-      $("#wzSub").textContent = WZ.interrupted ? "Замеры сброшены: нет свежих данных. Повторите обе позы после восстановления связи."
+      wzHand.set(target === "fist" ? FIST_POSE : target === "middle" ? MIDDLE_POSE : OPEN_POSE);
+      $("#wzTitle").textContent = target === "fist" ? "Комфортно согните суставы полностью и удерживайте 3 секунды"
+        : target === "middle" ? "Примите промежуточную позу и удерживайте 3 секунды" : "Выпрямите пальцы и удерживайте 3 секунды";
+      $("#wzSub").textContent = WZ.interrupted ? "Замеры сброшены: нет свежих данных. Повторите три позы после восстановления связи."
         : WZ.phase.startsWith("count") ? "Подготовка к позе. Измерение ещё не началось."
         : "Примите позу. После подготовки начнётся отдельный трёхсекундный замер.";
       const capturing = WZ.phase.startsWith("capture") && w.capturing;
       $("#wzCount").textContent = WZ.phase.startsWith("count") ? `Подготовка: ${WZ.countdown}…` : capturing ? `Замер: ${Math.max(1, Math.ceil(3 * (1 - w.progress)))} с` : "";
       $("#wzBar").style.width = capturing ? `${Math.round((w.progress || 0) * 100)}%` : "0%";
-      $("#wzGo").textContent = fist ? "Шаг 2: кулак" : "Начать";
+      $("#wzGo").textContent = target === "fist" ? "Шаг 3: полный сгиб" : target === "middle" ? "Шаг 2: промежуточное" : "Начать";
       return;
     }
     const rows = w.summary || [];
     const html = rows.map((r, i) => `<tr class="g-${r.grade}"><td>S${i + 1}</td><td>${channelName(i)}</td>
-      <td>${r.open ?? "—"}</td><td>${r.fist ?? "—"}</td><td>${r.span == null ? "—" : fmtDelta(r.span)}</td><td>${r.noise}</td>
+      <td>${r.open ?? "—"}</td><td>${r.middle ?? "—"}</td><td>${r.fist ?? "—"}</td><td>${r.segments.map(v => v == null ? "—" : fmtDelta(v)).join(" / ")}</td><td>${r.noise.toFixed(1)}</td>
       <td><span class="grade ${r.grade}">${r.grade_text}</span></td></tr>`).join("");
     if ($("#wzRows").innerHTML !== html) $("#wzRows").innerHTML = html;
-    const bad = rows.filter((r) => r.grade === "flat" || r.grade === "no_data").length;
+    const bad = rows.filter((r) => !["good", "weak"].includes(r.grade)).length;
     const weak = rows.filter((r) => r.grade === "weak").length;
     $("#wzSave").disabled = rows.every(r => !["good", "weak"].includes(r.grade));
-    $("#wzHint").textContent = bad ? `Непригодных замеров: ${bad}. Их рабочая калибровка сохранится. Можно сохранить качественные каналы или повторить обе позы.`
-      : weak ? "Слабый сигнал. Согните палец сильнее и повторите замер."
+    $("#wzHint").textContent = bad ? `Непригодных замеров: ${bad}. Их рабочая калибровка сохранится. Можно сохранить качественные каналы или повторить три позы.`
+      : weak ? "Слабый сигнал на одном из участков. Можно сохранить с предупреждением или повторить три позы."
       : "Все каналы в порядке.";
   }
   $("#calWizardBtn").addEventListener("click", openWizard);
   $("#wzCancel").addEventListener("click", closeWizard);
-  $("#wzGo").addEventListener("click", () => startStep(S.wizard && S.wizard.step === "open_done" ? "fist" : "open"));
+  $("#wzGo").addEventListener("click", () => startStep(S.wizard?.step === "middle_done" ? "fist" : S.wizard?.step === "open_done" ? "middle" : "open"));
   $("#wzRetry").addEventListener("click", () => { wizardAPI("/api/calibration/wizard-cancel").catch(() => {}); WZ.phase = "intro"; startStep("open"); });
   $("#wzSave").addEventListener("click", async () => {
     try { const r = await api("/api/calibration/wizard-save", { method: "POST" }); toast(`Калибровка сохранена: каналов ${r.valid_channels} из ${S.n_channels}`); closeWizard(); }

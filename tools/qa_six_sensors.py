@@ -169,11 +169,12 @@ def main():
                 page.screenshot(path=str(OUT / f"primitive-{hand}.png"))
             checks.append("small_windows_both_hands_primitive")
             # Полный мастер на синтетической записи 20 Гц: подготовка отдельно от замера.
-            page.set_viewport_size({"width": 1366, "height": 768})
+            page.set_viewport_size({"width": 640, "height": 480})
             page.locator('.tab[href="#settings"]').click()
             opens, fists = [200, 500, 1000, 1700, 2500, 3300], [900, 1100, 1800, 2300, 2000, 3000]
+            middles = [400, 650, 1250, 1900, 2300, 3200]
             text = "Time (s);S1;S2;S3;S4;S5;S6\n" + "".join(
-                str(i * .05) + ";" + ";".join(map(str, opens if i < 160 else fists)) + "\n" for i in range(600))
+                str(i * .05) + ";" + ";".join(map(str, opens if i < 160 else middles if i < 320 else fists)) + "\n" for i in range(1200))
             assert page.request.post(preview.URL + "/api/connect", data={"kind": "replay", "text": text, "loop": False}).ok
             page.wait_for_function("!document.querySelector('#calWizardBtn').disabled")
             page.locator("#calWizardBtn").click(); page.locator("#wzGo").click()
@@ -183,14 +184,27 @@ def main():
             page.wait_for_function("document.querySelector('#wzCount').textContent.includes('Замер')")
             page.screenshot(path=str(OUT / "calibration-open.png"))
             page.wait_for_function("!document.querySelector('#wzGo').hidden")
+            page.wait_for_function("document.querySelector('#wzGo').textContent.includes('промежуточное')")
+            page.wait_for_function("async value => (await (await fetch('/api/state')).json()).channels[0].raw===value", arg=middles[0])
+            page.locator("#wzGo").click()
+            page.wait_for_function("document.querySelector('#wzCount').textContent.includes('Замер')")
+            page.screenshot(path=str(OUT / "calibration-middle-640.png"))
+            page.wait_for_function("!document.querySelector('#wzGo').hidden")
+            page.wait_for_function("async value => (await (await fetch('/api/state')).json()).channels[0].raw===value", arg=fists[0])
             page.locator("#wzGo").click()
             page.wait_for_function("!document.querySelector('#wzReview').hidden")
             assert [r["grade"] for r in preview.state(page)["wizard"]["summary"]] == ["good"] * 6
+            assert [r["middle"] for r in preview.state(page)["wizard"]["summary"]] == middles
+            assert page.evaluate("document.documentElement.scrollWidth===document.documentElement.clientWidth")
+            assert page.locator("#wzReview .table-scroll").evaluate("e=>e.scrollWidth>e.clientWidth")
             page.screenshot(path=str(OUT / "calibration-review.png"))
+            page.locator("#wzSave").scroll_into_view_if_needed()
+            page.screenshot(path=str(OUT / "calibration-review-actions-640.png"))
             page.locator("#wzSave").click()
             page.wait_for_function("document.querySelector('#wizard').hidden")
             assert all(c["cal"]["valid"] for c in preview.state(page)["channels"])
-            checks.append("calibration_prepare_and_two_three_second_captures_20hz_replay")
+            assert all(c["cal"]["version"] == "three-point-v1" for c in preview.state(page)["channels"])
+            checks.append("calibration_prepare_and_three_three_second_captures_20hz_replay_640x480")
             # Закрываем окно, пока запрос начала замера ещё задержан в сети.
             def delayed_start(route):
                 page.locator("#wzCancel").click()

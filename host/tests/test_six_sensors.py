@@ -127,6 +127,10 @@ def test_calibration_six_independent_ranges_at_20hz(tmp_path):
         r.feed(OPEN, 60)
         assert r.e.wizard.step == "open_done"
         assert all(x["n"] == 60 for x in r.e.wizard.results["open"])
+        middle = [(o + f) / 2 for o, f in zip(OPEN, FIST)]
+        r.feed(middle, 10)
+        r.e.wizard_start("middle")
+        r.feed(middle, 60)
         r.feed(FIST, 10)  # подготовка не входит в измерение
         r.e.wizard_start("fist")
         r.feed(FIST, 60)
@@ -141,7 +145,7 @@ def test_calibration_six_independent_ranges_at_20hz(tmp_path):
 
 
 @pytest.mark.parametrize("interruption", ["disconnect", "silence", "counter-reset", "layout"])
-@pytest.mark.parametrize("phase", ["open", "fist"])
+@pytest.mark.parametrize("phase", ["open", "middle", "fist"])
 def test_interrupted_calibration_never_replaces_working_data(tmp_path, interruption, phase):
     r = Rig(tmp_path / "gap.db")
     saved = {"open": OPEN, "fist": FIST}
@@ -149,9 +153,13 @@ def test_interrupted_calibration_never_replaces_working_data(tmp_path, interrupt
     try:
         r.feed(OPEN, 10)
         r.e.wizard_start("open")
-        if phase == "fist":
-            r.feed(OPEN, 60).feed(FIST, 10)
-            r.e.wizard_start("fist")
+        if phase != "open":
+            middle = [(o + f) / 2 for o, f in zip(OPEN, FIST)]
+            r.feed(OPEN, 60).feed(middle, 10)
+            r.e.wizard_start("middle")
+            if phase == "fist":
+                r.feed(middle, 60).feed(FIST, 10)
+                r.e.wizard_start("fist")
         r.feed(FIST if phase == "fist" else OPEN, 20)
         if interruption == "disconnect":
             r.e.on_source_status(kind=None, connected=False)
@@ -179,6 +187,10 @@ def test_partial_calibration_preserves_bad_and_disconnected_channel_levels(tmp_p
         r.e.wizard_start("open")
         r.feed(OPEN, 60)
         pose = [OPEN[0], OPEN[1] + 30, *FIST[2:]]
+        middle = [(o + f) / 2 for o, f in zip(OPEN, pose)]
+        r.feed(middle, 10)
+        r.e.wizard_start("middle")
+        r.feed(middle, 60)
         r.feed(pose, 10)
         r.e.wizard_start("fist")
         r.feed(pose, 60)
