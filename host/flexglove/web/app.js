@@ -1000,6 +1000,8 @@
 
   let recordFile = null, recordDescription = null, recordBase64 = "";
   async function inspectFile(file, sheet) {
+    recordDescription = null;
+    $("#recordOpen").disabled = true;
     $("#recordError").textContent = "";
     if (file !== recordFile) {
       recordFile = file;
@@ -1010,6 +1012,7 @@
     }
     const d = await api("/api/recording/inspect", {method:"POST", body:{name:file.name, data_base64:recordBase64, sheet}});
     recordDescription = d;
+    $("#recordOpen").disabled = false;
     $("#recordFileName").textContent = d.name;
     $("#recordSheet").innerHTML = d.sheets.map(s => `<option ${s === d.sheet ? "selected" : ""}>${esc(s)}</option>`).join("");
     const options = d.columns.map(c => `<option value="${c.index}">${esc(c.label)}</option>`).join("");
@@ -1042,12 +1045,13 @@
     $("#recordOpen").disabled = true;
     try { await inspectFile(recordFile, e.target.value); }
     catch (e) { $("#recordError").textContent = e.message; }
-    finally { $("#recordOpen").disabled = false; }
+    finally { $("#recordOpen").disabled = !recordDescription; }
   });
   $("#recordCancel").addEventListener("click", () => $("#recordDialog").close());
   $("#recordOpen").addEventListener("click", async () => {
     $("#recordOpen").disabled = true;
     try {
+      if (!recordDescription) throw new Error("Выберите непустой лист с данными");
       const mode = $("#recordMode").value;
       if (mode === "legacy") {
         await api("/api/connect", {method:"POST", body:{kind:"replay", text:await recordFile.text(), name:recordFile.name}});

@@ -125,6 +125,7 @@ def main():
                 adc, a = [(405,0),(400,60),(500,-10),(600,200),(574,30)][min(i // 40,4)]
                 ws.append([i / 20,adc,180-a,a])
             book.create_sheet('Другой лист').append(['t','adc'])
+            book.create_sheet('Пустой лист')
             book.save(fixture)
             for width,height in [(1366,768),(640,480)]:
                 page.set_viewport_size({'width':width,'height':height})
@@ -132,6 +133,13 @@ def main():
                 assert page.locator('#recordSheet').input_value() == 'Совмещенные данные'
                 assert page.locator('#recordAngle').input_value() == '3'
                 assert page.locator('#recordUnit').input_value() == 's'
+                active = state(page)['source']['name']
+                page.locator('#recordSheet').select_option('Пустой лист')
+                page.wait_for_function("document.querySelector('#recordError').textContent.includes('Пустая')")
+                assert page.locator('#recordOpen').is_disabled()
+                assert state(page)['source']['name'] == active
+                page.locator('#recordSheet').select_option('Совмещенные данные')
+                page.wait_for_function("!document.querySelector('#recordOpen').disabled")
                 # Ошибка в явных единицах не отключает уже работающий источник.
                 page.locator('#recordUnit').select_option('')
                 page.locator('#recordOpen').click()
