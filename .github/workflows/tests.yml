@@ -42,6 +42,9 @@ jobs:
       - name: Install Linux browser dependencies
         if: runner.os == 'Linux'
         run: python -m playwright install-deps chromium
+      - name: Recorded reference angle, isolated hand movement and real pause
+        timeout-minutes: 3
+        run: python ../tools/qa_recording_viewer.py
       - name: 3D gesture preview, cancellation, retraining and restart
         timeout-minutes: 5
         run: python ../tools/qa_gesture_preview.py
@@ -66,9 +69,6 @@ jobs:
       - name: Three-point scale, charts, old references and restart (replay)
         timeout-minutes: 3
         run: python ../tools/qa_three_point.py
-      - name: Recorded reference angle, isolated hand movement and real pause
-        timeout-minutes: 3
-        run: python ../tools/qa_recording_viewer.py
       - name: Six sensor layout and real browser zoom
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke --joints
