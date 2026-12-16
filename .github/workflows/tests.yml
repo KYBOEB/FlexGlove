@@ -42,6 +42,15 @@ jobs:
       - name: Install Linux browser dependencies
         if: runner.os == 'Linux'
         run: python -m playwright install-deps chromium
+      - name: Recorded reference angle, isolated hand movement and real pause
+        timeout-minutes: 3
+        run: python ../tools/qa_recording_viewer.py
+      - name: File and sheet selection races and original-code negative control
+        timeout-minutes: 3
+        run: |
+          git fetch --no-tags --depth=1 origin 8e5fb77a4f777c6be02fa1f98ff5917909dd52e6
+          python ../tools/qa_recording_selection.py
+          python ../tools/qa_recording_selection.py --negative-control
       - name: 3D gesture preview, cancellation, retraining and restart
         timeout-minutes: 5
         run: python ../tools/qa_gesture_preview.py
@@ -78,6 +87,8 @@ jobs:
             docs/analysis/img/review-regressions/*.png
             docs/analysis/img/review-regressions/esp32-stream/
             docs/analysis/img/review-regressions/three-point/
+            docs/analysis/img/review-regressions/recording-viewer/
+            docs/analysis/img/review-regressions/recording-selection/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

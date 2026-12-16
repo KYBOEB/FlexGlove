@@ -377,7 +377,8 @@ class Hand3D {
 
   /** q — ориентация руки в мире [w, x, y, z] (ядро: orientation.q_world) или null — исходная поза «пальцы вверх»;
       bends — {палец: 0..1}; sensed — множество пальцев с сенсором; hand — "right" | "left". */
-  setTarget({ q, bends, joints, sensed, hand }) {
+  setTarget({ q, bends, joints, sensed, hand, immediate = false }) {
+    this.immediate = immediate;
     if (hand) this.setHand(hand);
     this._setWorldQuat(q || Q_DEFAULT_WORLD);
     if (sensed) {
@@ -465,7 +466,7 @@ class Hand3D {
     const dt = Math.min(0.1, Math.max(0, (now - this._last) / 1000));
     this._last = now;
     if (document.hidden) return;
-    const k = 1 - Math.exp(-dt / TAU_S);
+    const k = this.immediate ? 1 : 1 - Math.exp(-dt / TAU_S);
     this.qCurrent.slerp(this.qTarget, k);
     this.pivot.quaternion.copy(this.qCurrent);
     for (const f of FINGERS) {

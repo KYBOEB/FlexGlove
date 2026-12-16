@@ -56,6 +56,10 @@ class ReplaySource(Source):
         self.loop = loop
         self.speed = speed
         self._task: asyncio.Task | None = None
+        self.paused = False
+        self.ended = False
+        self.position = -1
+        self._changed = asyncio.Event()
 
     async def start(self) -> None:
         dur = self.rows[-1][0] - self.rows[0][0]
@@ -66,18 +70,62 @@ class ReplaySource(Source):
 
     async def _run(self) -> None:
         while True:
-            t0 = self.rows[0][0]
-            loop = asyncio.get_running_loop()
-            start = loop.time()
-            for t, values in self.rows:
-                delay = (t - t0) / self.speed - (loop.time() - start)
-                if delay > 0:
-                    await asyncio.sleep(delay)
-                self.on_raw(self._line(values) + "\n")
+            previous = self.rows[0][0]
+            for i, (t, values) in enumerate(self.rows):
+                await self._wait_interval(max(0, (t - previous) / self.speed))
+                self.position = i
+                self._emit(t, values)
+                self._publish_playback()
+                previous = t
             if not self.loop:
                 break
-            await asyncio.sleep(0.2)
-        self.on_status(kind=self.kind, name=self.name, connected=False, message="Воспроизведение закончено")
+            await self._wait_interval(0.2)
+        self.ended = True
+        self._publish_playback()
+        if not getattr(self, "mapped", False):
+            self.on_status(kind=self.kind, name=self.name, connected=False, message="Воспроизведение закончено")
+
+    async def _wait_interval(self, remaining: float) -> None:
+        # Считаем только время работы источника. На паузе не доставляем повторы
+        # и не создаём долг, который пришлось бы догонять после продолжения.
+        clock = asyncio.get_running_loop().time
+        while self.paused or remaining > 0:
+            self._changed.clear()
+            running = not self.paused
+            start = clock()
+            try:
+                if running:
+                    await asyncio.wait_for(self._changed.wait(), remaining)
+                else:
+                    await self._changed.wait()
+            except asyncio.TimeoutError:
+                remaining = 0
+                continue
+            if running:
+                remaining = max(0, remaining - (clock() - start))
+
+    def _emit(self, t: float, values: list[float]) -> None:
+        self.on_raw(self._line(values) + "\n")
+
+    def _publish_playback(self) -> None:
+        self.on_status(playback={"paused": self.paused, "ended": self.ended,
+            "index": self.position, "count": len(self.rows),
+            "time": self.rows[self.position][0] if self.position >= 0 else None})
+
+    def set_paused(self, paused: bool) -> None:
+        self.paused = paused
+        self._changed.set()
+        self._publish_playback()
+
+    async def restart(self) -> None:
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        self.paused = self.ended = False
+        self.position = -1
+        self._changed.set()
+        self.on_status(kind=self.kind, name=self.name, connected=True, message="Воспроизведение записи")
+        self._task = asyncio.create_task(self._run())
 
     def _line(self, values: list[float]) -> str:
         fmt = lambda v: "" if v != v else (str(int(v)) if v.is_integer() else f"{v:.3f}")  # noqa: E731
@@ -92,4 +140,5 @@ class ReplaySource(Source):
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
-        self.on_status(kind=None, name=None, connected=False, message="Не подключено")
+        self.on_status(kind=None, name=None, connected=False, playback=None, recording_view=None,
+                       reference_view=False, message="Не подключено")
