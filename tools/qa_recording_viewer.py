@@ -213,9 +213,18 @@ def main():
                 result['original'] = verify_original(args.xlsx)
                 page.set_viewport_size({'width':1366,'height':768})
                 select_file(page,args.xlsx)
-                page.locator('#recordOpen').click()
-                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('АЦП 405')")
+                with page.expect_response(lambda r: r.url.endswith('/api/recording/open') and r.request.method == 'POST') as opened:
+                    page.locator('#recordOpen').click()
+                assert opened.value.ok
+                assert page.request.post(preview.URL+'/api/replay/control',data={'action':'pause'}).ok
+                initial = state(page)['source']['recording_view']
+                # Числа первого XML-отсчёта уже проверены выше. Для движения
+                # фиксируем реально доставленный ранний кадр, не требуя поймать
+                # самый первый 50-мс кадр браузерным запросом.
+                page.wait_for_function("angle => window.__qaHands.find(h=>h.container.id==='recordHand3d')?.angleCurrent.index.intermediate===angle",
+                                       arg=min(100,max(0,initial['angle'])))
                 first = hand(page)
+                assert page.request.post(preview.URL+'/api/replay/control',data={'action':'resume'}).ok
                 page.wait_for_function("async () => (await (await fetch('/api/state')).json()).source.recording_view.time >= 4")
                 pause(page)
                 r = state(page)['source']['recording_view']
