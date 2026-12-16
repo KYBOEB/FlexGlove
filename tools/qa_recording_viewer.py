@@ -147,7 +147,12 @@ def main():
                 page.wait_for_timeout(700)
                 assert state(page)['source'] == before['source'] and hand(page) == pose
                 started = time.monotonic()
-                page.locator('#filePlayback [data-playback="toggle"]').click()
+                with page.expect_response(lambda r: r.url.endswith('/api/replay/control') and r.request.method == 'POST') as resumed:
+                    page.locator('#filePlayback [data-playback="toggle"]').click()
+                assert resumed.value.json()['recording_view']['time'] == before['source']['recording_view']['time']
+                page.wait_for_timeout(250)
+                advancing = state(page)['source']['recording_view']['time'] - before['source']['recording_view']['time']
+                assert 0 < advancing <= time.monotonic() - started + .1
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол -10°')")
                 assert time.monotonic()-started > .15
                 pause(page)
