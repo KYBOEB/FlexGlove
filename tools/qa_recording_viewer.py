@@ -28,6 +28,20 @@ def state(page):
     return page.request.get(preview.URL + "/api/state").json()
 
 
+def instrument(route):
+    response = route.fetch()
+    source = response.text().replace('return new Hand3D(container, options);', '''
+      const h = new Hand3D(container, options);
+      const render = h.renderer.render.bind(h.renderer);
+      h.renderer.render = (...args) => {
+        const result = render(...args);
+        if (h.model?.kind === 'gltf') h.__qaGltfRendered = true;
+        return result;
+      };
+      (window.__qaHands ||= []).push(h); return h;''')
+    route.fulfill(response=response, body=source)
+
+
 def hand(page):
     return page.evaluate("""() => {
       const h=window.__qaHands.find(h=>h.container.id==='recordHand3d');
@@ -86,7 +100,7 @@ def main():
             browser = pw.chromium.launch(**options)
             page = browser.new_page(viewport={"width":1366,"height":768})
             page.on('pageerror',lambda e: errors.append(str(e)))
-            page.route('**/hand3d.js?*',preview.instrument)
+            page.route('**/hand3d.js?*',instrument)
             page.goto(preview.URL+'/#signals')
             fixture = Path(tmp)/'reference.xlsx'
             book = Workbook(); ws = book.active; ws.title='Совмещенные данные'
@@ -108,7 +122,12 @@ def main():
                 page.locator('#recordUnit').select_option('s')
                 page.screenshot(path=str(OUT/f'import-{width}.png'))
                 page.locator('#recordOpen').click()
-                page.wait_for_function("window.__qaHands?.some(h=>h.container.id==='recordHand3d' && h.model?.kind==='gltf')")
+                # Подготовка модели не должна съедать короткую запись. Сначала
+                # останавливаем источник, затем ждём реальный glTF-кадр (включая
+                # компиляцию шейдера), и только после этого начинаем приёмку.
+                assert page.request.post(preview.URL+'/api/replay/control',data={'action':'pause'}).ok
+                page.wait_for_function("window.__qaHands?.some(h=>h.container.id==='recordHand3d' && h.__qaGltfRendered)")
+                page.locator('#filePlayback [data-playback="restart"]').click()
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 60°')")
                 pause(page)
                 before, pose = state(page), hand(page)
