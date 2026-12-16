@@ -207,7 +207,7 @@ def main():
                 prior = state(page)["gesture_system"]["triggered"]
                 print("rotate main", width, flush=True)
                 # Реальное вращение мышью главной сцены, затем открытие создания.
-                page.locator('a[href="#hand"]').click()
+                page.locator('.tab[href="#hand"]').click()
                 page.locator("#hand3d canvas").wait_for(state="visible")
                 initial_direction = page.evaluate("window.__qaHands[0].camera.position.clone().sub(window.__qaHands[0].controls.target).normalize().toArray()")
                 box = page.locator("#hand3d canvas").bounding_box()
@@ -361,7 +361,7 @@ def main():
                 assert page.evaluate("window.__qaHands.filter(h=>!h.disposed).length") == 1
                 assert page.evaluate("window.__qaHands.filter(h=>h.disposed).every(h=>!h.renderer.domElement.isConnected && h.renderer.info.memory.geometries===0 && h.renderer.info.memory.textures===0)")
                 assert page.locator("canvas").count() == 2  # главная рука и график; список — img
-                page.locator('a[href="#signals"]').click()
+                page.locator('.tab[href="#signals"]').click()
                 page.locator("#imuBox").wait_for(state="visible")
                 assert page.locator("#fingerRows").count() == 0
                 assert page.locator("#imuBox").is_visible()
