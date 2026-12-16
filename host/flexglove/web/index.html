@@ -67,8 +67,8 @@
         <div class="small" id="gestureReason" hidden></div>
       </div>
       <div class="side-block" id="handPlayback" hidden>
-        <p class="record-values"></p>
         <div class="row"><button data-playback="toggle">Пауза</button><button data-playback="restart">Сначала</button></div>
+        <p class="record-values"></p>
         <a href="#signals">Параметры записи</a>
       </div>
 
@@ -130,9 +130,9 @@
 
     <div class="card" id="filePlayback" hidden>
       <h2 id="recordSource">Запись АЦП</h2>
+      <div class="row"><button data-playback="toggle">Пауза</button><button data-playback="restart">Сначала</button><a href="#hand">Рука крупно</a></div>
       <p class="record-values" role="status"></p>
       <p class="hint">Мастер удержания поз предназначен для живой калибровки. Произвольная запись не заменяет замеры поз; min/max записи не используются как калибровка.</p>
-      <div class="row"><button data-playback="toggle">Пауза</button><button data-playback="restart">Сначала</button><a href="#hand">Рука крупно</a></div>
       <div id="recordScene" class="record-scene" hidden>
         <div id="recordHand3d" class="hand3d" hidden></div>
         <svg id="recordHand2d" class="hand"></svg>

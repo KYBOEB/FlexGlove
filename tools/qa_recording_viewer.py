@@ -133,6 +133,7 @@ def main():
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 60°')")
                 pause(page)
                 before, pose = state(page), hand(page)
+                controls_y = page.locator('#filePlayback [data-playback="toggle"]').evaluate('el=>el.getBoundingClientRect().top+scrollY')
                 assert before['channels'] == [] and before['source']['recording_view']['angle'] == 60
                 assert pose['angles']['index'] == {'proximal':0,'intermediate':60,'distal':0}
                 assert page.locator('#recordHand2d').evaluate("el=>getComputedStyle(el).display") == 'none'
@@ -156,6 +157,7 @@ def main():
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 200°')")
                 pause(page)
                 assert hand(page)['angles']['index']['intermediate'] == 100
+                assert page.locator('#filePlayback [data-playback="toggle"]').evaluate('el=>el.getBoundingClientRect().top+scrollY') == controls_y
                 page.screenshot(path=str(OUT/f'clamped-{width}.png'))
                 page.locator('#filePlayback [data-playback="toggle"]').click()
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('Конец записи')")
