@@ -121,7 +121,9 @@ def main():
                 page.wait_for_function("document.querySelector('#recordError').textContent.includes('единицы')")
                 page.locator('#recordUnit').select_option('s')
                 page.screenshot(path=str(OUT/f'import-{width}.png'))
-                page.locator('#recordOpen').click()
+                with page.expect_response(lambda r: r.url.endswith('/api/recording/open') and r.request.method == 'POST') as opened:
+                    page.locator('#recordOpen').click()
+                assert opened.value.ok
                 # Подготовка модели не должна съедать короткую запись. Сначала
                 # останавливаем источник, затем ждём реальный glTF-кадр (включая
                 # компиляцию шейдера), и только после этого начинаем приёмку.
