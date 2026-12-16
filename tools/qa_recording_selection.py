@@ -42,18 +42,22 @@ FILE_READ_GATES = """(() => {
 })();"""
 
 HTTP_SETTLEMENT = """(() => {
-  window.__inspectArrived=0;window.__inspectSettled=[];
+  window.__inspectArrived=0;window.__inspectSettled=[];window.__openSettled=[];
   const nativeFetch=window.fetch;
   window.fetch=async(...args)=>{
     const response=await nativeFetch(...args);
-    if(String(args[0]).endsWith('/api/recording/inspect')) {
+    const inspect=String(args[0]).endsWith('/api/recording/inspect');
+    if(inspect || String(args[0]).endsWith('/api/recording/open')) {
       const body=JSON.parse(args[1].body), json=response.json.bind(response);
       response.json=async()=>{
         const data=await json();
         // Следующая задача выполняется после цепочки await api/inspectFile,
         // включая catch для ошибки. Это барьер обработки конкретного ответа.
-        setTimeout(()=>window.__inspectSettled.push(JSON.stringify([
-          body.name,body.sheet??null,body.revision??null])),0);
+        setTimeout(()=>{
+          if(inspect)window.__inspectSettled.push(JSON.stringify([
+            body.name,body.sheet??null,body.revision??null]));
+          else window.__openSettled.push(body.token);
+        },0);
         return data;
       };
     }
@@ -277,17 +281,20 @@ def run(page, files, negative=False):
     # Запоздавшее завершение «Открыть» также не закрывает новый диалог.
     select(page,a);ready(page);page.locator('#recordJoint').select_option('index:2')
     pending_open=[]
-    def hold_open(route): pending_open.append((route,route.fetch()))
+    page.evaluate('window.__openArrived=0')
+    def hold_open(route):
+        pending_open.append((route,route.fetch(),route.request.post_data_json['token']))
+        page.evaluate('window.__openArrived++')
     page.route('**/api/recording/open',hold_open)
     with page.expect_request(lambda r:r.url.endswith('/api/recording/open')):
         page.locator('#recordOpen').click()
-    # Ответ удерживается: следующий запрос-барьер обслуживает route-callback.
-    page.request.get(preview.URL+'/api/state')
+    page.wait_for_function('window.__openArrived===1')
     assert len(pending_open)==1
     page.locator('#recordCancel').click()
     select(page,b);ready(page);expected=form(page)
-    route,response=pending_open[0];route.fulfill(response=response)
-    settle(page);assert form(page)==expected
+    route,response,token=pending_open[0];route.fulfill(response=response)
+    page.wait_for_function('token=>window.__openSettled.includes(token)',arg=token)
+    assert form(page)==expected
     page.unroute('**/api/recording/open',hold_open)
     open_and_check(page,gates,b,777.987654321,200)
     checks.append('stale_open_completion_does_not_close_new_dialog')
