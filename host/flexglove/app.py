@@ -75,6 +75,8 @@ class InspectRecordingRequest(BaseModel):
     name: str = Field(max_length=255)
     data_base64: str = Field(max_length=34_000_000)
     sheet: str | None = None
+    client_id: str = Field(default="legacy", pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    revision: int | None = Field(default=None, ge=1)
 
 
 class OpenRecordingRequest(BaseModel):
@@ -150,6 +152,8 @@ class AppState:
         self.lock = asyncio.Lock()
         self.recording_table = None
         self.recording_token = None
+        self.recording_revisions: dict[str, int] = {}
+        self.recording_inspection = 0
 
     async def disconnect(self) -> None:
         if self.source is not None:
@@ -303,14 +307,27 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
     # ---------- подключение ----------
     @app.post("/api/recording/inspect")
     async def inspect_recording(req: InspectRecordingRequest):
+        # Резервируем выбор ДО чтения в потоке. Порядок завершения потоков
+        # и доставка HTTP-ответов не должны определять текущую таблицу.
+        async with state.lock:
+            previous = state.recording_revisions.get(req.client_id, 0)
+            revision = req.revision if req.revision is not None else previous + 1
+            if revision <= previous:
+                raise HTTPException(409, "Выбор записи уже изменён")
+            state.recording_revisions[req.client_id] = revision
+            state.recording_inspection += 1
+            inspection = state.recording_inspection
+            state.recording_token = state.recording_table = None
         try:
             table = await asyncio.to_thread(read_table, req.name, req.data_base64, req.sheet)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         async with state.lock:
+            if inspection != state.recording_inspection:
+                raise HTTPException(409, "Выбор записи уже изменён")
             state.recording_token = uuid.uuid4().hex
             state.recording_table = table
-            return {**table.describe(), "token": state.recording_token}
+            return {**table.describe(), "token": state.recording_token, "revision": revision}
 
     @app.post("/api/recording/open")
     async def open_recording(req: OpenRecordingRequest):

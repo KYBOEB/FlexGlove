@@ -68,6 +68,7 @@ def pause(page):
 def select_file(page, path, finger="index:2"):
     page.locator('#replayFile').set_input_files(str(path))
     page.wait_for_selector('#recordDialog[open]')
+    page.wait_for_function("!document.querySelector('#recordOpen').disabled")
     page.locator('#recordJoint').select_option(finger)
 
 
@@ -205,6 +206,7 @@ def main():
             old_csv.write_text('Time (s);S1 (ADC);S2 (ADC)\n0;123;456\n10;124;457',encoding='utf-8')
             page.locator('#replayFile').set_input_files(str(old_csv))
             page.wait_for_selector('#recordDialog[open]')
+            page.wait_for_function("!document.querySelector('#recordOpen').disabled")
             assert page.locator('#recordMode').input_value() == 'legacy'
             assert page.locator('#recordAngle').is_disabled() and page.locator('#recordJoint').is_disabled()
             page.locator('#recordOpen').click()
@@ -218,6 +220,7 @@ def main():
             paired_csv.write_text('t;adc;angle;helper\n0;321;45;999\n10;322;46;1000',encoding='utf-8')
             page.locator('#replayFile').set_input_files(str(paired_csv))
             page.wait_for_selector('#recordDialog[open]')
+            page.wait_for_function("!document.querySelector('#recordOpen').disabled")
             assert page.locator('#recordMode').input_value() == 'adc'
             page.locator('#recordMode').select_option('reference')
             page.locator('#recordAngle').select_option('2')
@@ -245,9 +248,16 @@ def main():
                                        arg=min(100,max(0,initial['angle'])))
                 first = hand(page)
                 assert page.request.post(preview.URL+'/api/replay/control',data={'action':'resume'}).ok
-                page.wait_for_function("async () => (await (await fetch('/api/state')).json()).source.recording_view.time >= 4")
+                # Ждём именно показанный в браузере момент, а не асинхронный
+                # опрос другого кадра сервера перед кликом по текущему UI.
+                page.wait_for_function("""() => {
+                  const text=document.querySelector('#filePlayback .record-values').textContent;
+                  const time=text.match(/время ([0-9.]+) с/);
+                  return text.startsWith('Воспроизведение') && time && Number(time[1])>=4;
+                }""")
                 pause(page)
                 r = state(page)['source']['recording_view']
+                assert r['time'] >= 4
                 assert abs(hand(page)['angles']['index']['intermediate'] - min(100,max(0,r['angle']))) < 1e-10
                 assert first['matrices']['index'] != hand(page)['matrices']['index']
                 page.locator('#filePlayback').scroll_into_view_if_needed()
@@ -264,6 +274,11 @@ def main():
             result.update(checks=checks,page_errors=errors)
             (OUT/('result-original.json' if args.xlsx else 'result.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
             print(json.dumps(result,ensure_ascii=True))
+        except Exception:
+            if browser:
+                diagnostic = {'state': state(page), 'hands': page.evaluate("window.__qaHands?.map(h=>({id:h.container.id,angles:h.angleCurrent}))"), 'errors': errors}
+                (OUT/'failure.json').write_text(json.dumps(diagnostic,ensure_ascii=False,indent=2),encoding='utf-8')
+            raise
         finally:
             if browser: browser.close()
             server.terminate(); server.wait(timeout=10)

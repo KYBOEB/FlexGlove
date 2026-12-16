@@ -795,7 +795,7 @@
       } else if (t.id === "replayFile" && t.files.length) {
         const f = t.files[0];
         t.value = "";
-        await inspectFile(f);
+        await openRecordFile(f);
       } else if (t.id === "recList") {
         $("#recDownload").hidden = !t.value;
         $("#recDownload").href = t.value ? `/api/recordings/${encodeURIComponent(t.value)}` : "#";
@@ -998,21 +998,57 @@
   });
   $("#chartPause").addEventListener("click", (e) => { chart.paused = !chart.paused; e.target.textContent = chart.paused ? "Продолжить график" : "Пауза графика"; });
 
-  let recordFile = null, recordDescription = null, recordBase64 = "";
-  async function inspectFile(file, sheet) {
+  let recordContext = null, recordSelection = null, recordDescription = null, recordRevision = 0;
+  const recordClientId = globalThis.crypto?.randomUUID?.() || `record-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const currentRecordSelection = selection => selection === recordSelection && $("#recordDialog").open;
+  function invalidateRecordSelection() {
+    recordRevision++;
+    recordSelection = recordDescription = recordContext = null;
+    $("#recordOpen").disabled = true;
+  }
+  function closeRecordDialog() {
+    invalidateRecordSelection();
+    $("#recordDialog").close();
+  }
+  async function openRecordFile(file) {
+    invalidateRecordSelection();
+    // У каждого файла собственные имя, Blob и promise чтения. Поздний FileReader
+    // не пишет в общий буфер и не может связать имя нового файла со старыми байтами.
+    const context = recordContext = {file, data: new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+      reader.readAsDataURL(file);
+    })};
+    $("#recordFileName").textContent = file.name;
+    for (const id of ["recordSheet", "recordTime", "recordAdc", "recordAngle"]) $("#"+id).replaceChildren();
+    $("#recordUnit").value = "";
+    $("#recordJoint").innerHTML = '<option value="">Выберите сустав вручную</option>' +
+      ["thumb", "index", "middle", "ring", "pinky"].flatMap(f => [1, 2, 3].map(j => `<option value="${f}:${j}">${fname(f)} · ${f === "thumb" ? ["CMC", "MCP", "IP"][j-1] : ["MCP", "PIP", "DIP"][j-1]} (${j})</option>`)).join("");
+    if (!$("#recordDialog").open) $("#recordDialog").showModal();
+    await inspectFile(context);
+  }
+  async function inspectFile(context, sheet) {
+    const selection = recordSelection = {context, revision: ++recordRevision};
     recordDescription = null;
     $("#recordOpen").disabled = true;
     $("#recordError").textContent = "";
-    if (file !== recordFile) {
-      recordFile = file;
-      recordBase64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(",")[1]);
-        reader.onerror = reject; reader.readAsDataURL(file);
-      });
+    try {
+      const data = await context.data;
+      if (!currentRecordSelection(selection)) return;
+      const d = await api("/api/recording/inspect", {method:"POST", body:{name:context.file.name,
+        data_base64:data, sheet, client_id:recordClientId, revision:selection.revision}});
+      if (!currentRecordSelection(selection)) return;
+      applyRecordDescription(d, context.file);
+      recordDescription = d;
+      $("#recordOpen").disabled = false;
+    } catch (e) {
+      if (!currentRecordSelection(selection)) return;
+      $("#recordError").textContent = e.message;
+      $("#recordOpen").disabled = true;
     }
-    const d = await api("/api/recording/inspect", {method:"POST", body:{name:file.name, data_base64:recordBase64, sheet}});
-    recordDescription = d;
-    $("#recordOpen").disabled = false;
+  }
+  function applyRecordDescription(d, file) {
     $("#recordFileName").textContent = d.name;
     $("#recordSheet").innerHTML = d.sheets.map(s => `<option ${s === d.sheet ? "selected" : ""}>${esc(s)}</option>`).join("");
     const options = d.columns.map(c => `<option value="${c.index}">${esc(c.label)}</option>`).join("");
@@ -1025,11 +1061,6 @@
     $("#recordMode").querySelector('[value="legacy"]').disabled = file.name.toLowerCase().endsWith(".xlsx");
     $("#recordMode").value = d.suggestion.angle_column != null ? "reference" : d.legacy_csv ? "legacy" : "adc";
     syncRecordMode();
-    if (!$("#recordDialog").open) {
-      $("#recordJoint").innerHTML = '<option value="">Выберите сустав вручную</option>' +
-        ["thumb", "index", "middle", "ring", "pinky"].flatMap(f => [1, 2, 3].map(j => `<option value="${f}:${j}">${fname(f)} · ${f === "thumb" ? ["CMC", "MCP", "IP"][j-1] : ["MCP", "PIP", "DIP"][j-1]} (${j})</option>`)).join("");
-      $("#recordDialog").showModal();
-    }
   }
   function syncRecordMode() {
     const mode = $("#recordMode").value;
@@ -1041,35 +1072,43 @@
       : "В конвейер поступает только выбранный АЦП как S1; применяются прежние сохранённые назначения и калибровка. Угол показывается отдельно и не двигает руку.";
   }
   $("#recordMode").addEventListener("change", syncRecordMode);
-  $("#recordSheet").addEventListener("change", async e => {
-    $("#recordOpen").disabled = true;
-    try { await inspectFile(recordFile, e.target.value); }
-    catch (e) { $("#recordError").textContent = e.message; }
-    finally { $("#recordOpen").disabled = !recordDescription; }
+  $("#recordSheet").addEventListener("change", e => {
+    if (recordContext) inspectFile(recordContext, e.target.value);
   });
-  $("#recordCancel").addEventListener("click", () => $("#recordDialog").close());
+  $("#recordCancel").addEventListener("click", closeRecordDialog);
+  $("#recordDialog").addEventListener("cancel", e => {
+    e.preventDefault(); closeRecordDialog();
+  });
   $("#recordOpen").addEventListener("click", async () => {
+    const selection = recordSelection, description = recordDescription;
+    if (!selection || !currentRecordSelection(selection) || !description || selection.opening) return;
+    selection.opening = true;
     $("#recordOpen").disabled = true;
     try {
       if (!recordDescription) throw new Error("Выберите непустой лист с данными");
       const mode = $("#recordMode").value;
       if (mode === "legacy") {
-        await api("/api/connect", {method:"POST", body:{kind:"replay", text:await recordFile.text(), name:recordFile.name}});
+        const text = await selection.context.file.text();
+        if (!currentRecordSelection(selection)) return;
+        await api("/api/connect", {method:"POST", body:{kind:"replay", text, name:selection.context.file.name}});
       } else {
         const [finger, joint] = $("#recordJoint").value.split(":");
         if (mode === "reference" && !joint) throw new Error("Выберите сустав записи вручную");
-        await api("/api/recording/open", {method:"POST", body:{token:recordDescription.token,
+        await api("/api/recording/open", {method:"POST", body:{token:description.token,
           mode, time_column:+$("#recordTime").value, adc_column:+$("#recordAdc").value,
           angle_column:$("#recordAngle").value === "" ? null : +$("#recordAngle").value,
           time_unit:$("#recordUnit").value, first_row:+$("#recordFirstRow").value,
           finger:finger || null, joint:joint ? +joint : null}});
       }
+      if (!currentRecordSelection(selection)) return;
       chart.clear(); chart.paused = false; lastRecordSample = "";
       $("#chartPause").textContent = "Пауза графика";
       if (mode === "reference") $("#chartMode [data-mode=raw]").click();
-      $("#recordDialog").close();
-    } catch (e) { $("#recordError").textContent = e.message; }
-    finally { $("#recordOpen").disabled = false; }
+      closeRecordDialog();
+    } catch (e) { if (currentRecordSelection(selection)) $("#recordError").textContent = e.message; }
+    finally {
+      if (currentRecordSelection(selection)) { selection.opening = false; $("#recordOpen").disabled = !recordDescription; }
+    }
   });
 
   function renderPlayback(src, pose) {
