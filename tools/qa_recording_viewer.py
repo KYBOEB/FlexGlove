@@ -105,8 +105,13 @@ def main():
             fixture = Path(tmp)/'reference.xlsx'
             book = Workbook(); ws = book.active; ws.title='Совмещенные данные'
             ws.append(['Время','АЦП','Внутренний угол','Сгиб'])
-            for t, adc, a in [(0,405,0),(.5,400,60),(1,500,-10),(1.5,600,200),(2,574,30)]:
-                ws.append([t,adc,180-a,a])
+            # 20 Гц, как исходный файл. Уровни для проверки модели держатся
+            # по 2 с: обычный клик должен попадать в позу без гонки с её сменой
+            # через полсекунды на загруженном Windows-renderer. Точные остатки
+            # коротких интервалов отдельно проверяются тестом ReplaySource.
+            for i in range(165):
+                adc, a = [(405,0),(400,60),(500,-10),(600,200),(574,30)][min(i // 40,4)]
+                ws.append([i / 20,adc,180-a,a])
             book.create_sheet('Другой лист').append(['t','adc'])
             book.save(fixture)
             for width,height in [(1366,768),(640,480)]:
@@ -134,7 +139,7 @@ def main():
                 pause(page)
                 before, pose = state(page), hand(page)
                 controls_y = page.locator('#filePlayback [data-playback="toggle"]').evaluate('el=>el.getBoundingClientRect().top+scrollY')
-                assert before['channels'] == [] and before['source']['recording_view']['angle'] == 60
+                assert before['channels'] == [] and before['source']['recording_view']['angle'] == 60, before['source']
                 assert pose['angles']['index'] == {'proximal':0,'intermediate':60,'distal':0}
                 assert page.locator('#recordHand2d').evaluate("el=>getComputedStyle(el).display") == 'none'
                 page.locator('#filePlayback').scroll_into_view_if_needed()
