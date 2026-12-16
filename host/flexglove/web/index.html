@@ -66,6 +66,11 @@
         <progress id="gestureProgress" max="1" value="0" aria-label="Удержание жеста" hidden></progress>
         <div class="small" id="gestureReason" hidden></div>
       </div>
+      <div class="side-block" id="handPlayback" hidden>
+        <p class="record-values"></p>
+        <div class="row"><button data-playback="toggle">Пауза</button><button data-playback="restart">Сначала</button></div>
+        <a href="#signals">Параметры записи</a>
+      </div>
 
       <div class="side-buttons">
         <button class="ghost" id="imuZero" title="Направьте пальцы на экран и нажмите: поворот вокруг вертикали станет нулевым. Наклоны задаёт сила тяжести">Обнулить поворот</button>
@@ -115,11 +120,22 @@
       <div class="tool">
         <span class="muted small">Воспроизвести запись</span>
         <div class="row">
-          <label class="file-btn">Открыть CSV…<input type="file" id="replayFile" accept=".csv,.txt"></label>
+          <label class="file-btn">Открыть XLSX / CSV…<input type="file" id="replayFile" accept=".xlsx,.csv,.txt"></label>
           <label for="recList">Сохранённая запись</label><select id="recList"><option value="">Не выбрана</option></select>
           <button class="ghost small" id="recPlay">Воспроизвести</button>
           <a class="small" id="recDownload" href="#" hidden>скачать</a>
         </div>
+      </div>
+    </div>
+
+    <div class="card" id="filePlayback" hidden>
+      <h2 id="recordSource">Запись АЦП</h2>
+      <p class="record-values" role="status"></p>
+      <p class="hint">Мастер удержания поз предназначен для живой калибровки. Произвольная запись не заменяет замеры поз; min/max записи не используются как калибровка.</p>
+      <div class="row"><button data-playback="toggle">Пауза</button><button data-playback="restart">Сначала</button><a href="#hand">Рука крупно</a></div>
+      <div id="recordScene" class="record-scene" hidden>
+        <div id="recordHand3d" class="hand3d" hidden></div>
+        <svg id="recordHand2d" class="hand"></svg>
       </div>
     </div>
 
@@ -133,7 +149,7 @@
           </div>
           <label class="check" id="showRawLabel" hidden><input type="checkbox" id="showRaw" checked> до фильтра</label>
           <label for="chartSpan">Период графика</label><select id="chartSpan"><option value="5">5 с</option><option value="10" selected>10 с</option><option value="30">30 с</option></select>
-          <button class="ghost small" id="chartPause">Пауза</button>
+          <button class="ghost small" id="chartPause">Пауза графика</button>
         </div>
       </div>
       <canvas id="chart" class="chart"></canvas>
@@ -332,6 +348,25 @@
     <button class="ghost small" id="protoCancel">Прервать</button>
   </div>
 </div>
+<dialog id="recordDialog">
+  <h2>Открыть запись</h2>
+  <p id="recordFileName"></p>
+  <div class="record-fields">
+    <label for="recordSheet">Лист</label><select id="recordSheet"></select>
+    <label for="recordMode">Движение руки</label><select id="recordMode"><option value="reference">По углу из файла</option><option value="adc">По АЦП · существующая калибровка</option><option value="legacy">Прежний CSV · все каналы АЦП</option></select>
+    <label for="recordTime">Столбец времени</label><select id="recordTime"></select>
+    <label for="recordUnit">Единицы времени</label><select id="recordUnit"><option value="">Выберите явно</option><option value="s">Секунды</option><option value="ms">Миллисекунды</option></select>
+    <label for="recordAdc">Столбец АЦП</label><select id="recordAdc"></select>
+    <label for="recordAngle">Эталонный угол, градусы</label><select id="recordAngle"></select>
+    <label for="recordFirstRow">Первая строка данных</label><input id="recordFirstRow" type="number" min="1" value="2">
+    <label for="recordJoint">Сустав записи</label><select id="recordJoint"><option value="">Выберите сустав вручную</option></select>
+  </div>
+  <p id="recordModeHint" class="hint"></p>
+  <p class="hint">Для «Совмещенные данные»: A — секунды, B — АЦП, D — сгиб Kinovea. Внутренний угол C и прочие столбцы не становятся сенсорами. Неизмеренные суставы остаются в исходной позе.</p>
+  <p class="hint">«По углу из файла»: источник движения — «Угол Kinovea из записи». Это эталонный просмотр, без обучения, распознавания, аудио и эффектов. Калибровка АЦП не нужна.</p>
+  <p id="recordError" class="warn" role="alert"></p>
+  <div class="row"><button id="recordOpen">Открыть</button><button id="recordCancel" class="ghost">Отмена</button></div>
+</dialog>
 <script src="/static/hand.js?v=__V__"></script>
 <script src="/static/chart.js?v=__V__"></script>
 <script src="/static/effects.js?v=__V__"></script>

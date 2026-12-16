@@ -1,0 +1,211 @@
+"""Реальный Chromium: импорт, локальные суставы, пауза, конец, UI двух размеров.
+
+--xlsx позволяет дополнительно проверить личный файл без включения его в Git.
+Все серверы используют временную БД; звуковое устройство не открывается.
+"""
+import argparse
+import base64
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+import zipfile
+from xml.etree import ElementTree as ET
+
+from openpyxl import Workbook
+from playwright.sync_api import sync_playwright
+import qa_gesture_preview as preview
+
+sys.path.insert(0, str(preview.ROOT / "host"))
+from flexglove.recording_import import read_table, select_samples
+from flexglove.storage import Storage
+
+OUT = preview.ROOT / "docs/analysis/img/review-regressions/recording-viewer"
+
+
+def state(page):
+    return page.request.get(preview.URL + "/api/state").json()
+
+
+def hand(page):
+    return page.evaluate("""() => {
+      const h=window.__qaHands.find(h=>h.container.id==='recordHand3d');
+      return {angles:h.angleCurrent,kind:h.model.kind,
+        matrices:Object.fromEntries(Object.entries(h.model.chains || {}).map(([f,c])=>[f,c.bones.map(b=>b.matrix.toArray())]))};
+    }""")
+
+
+def pause(page):
+    page.locator('#filePlayback [data-playback="toggle"]').click()
+    page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('Пауза')")
+    page.wait_for_timeout(80)  # после подтверждённого WS — кадр рендера
+
+
+def select_file(page, path, finger="index:2"):
+    page.locator('#replayFile').set_input_files(str(path))
+    page.wait_for_selector('#recordDialog[open]')
+    page.locator('#recordJoint').select_option(finger)
+
+
+def verify_original(path):
+    data = base64.b64encode(path.read_bytes()).decode()
+    table = read_table(path.name, data)
+    samples = select_samples(table, 0, 1, 3, "s", 2)
+    # Независимо читаем сохранённые числа XML, а не только повторяем импорт openpyxl.
+    ns = {'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    with zipfile.ZipFile(path) as z:
+        rows = ET.fromstring(z.read('xl/worksheets/sheet1.xml')).findall('s:sheetData/s:row', ns)[1:]
+        xml_samples = []
+        for row in rows:
+            cells = {c.attrib['r'].rstrip('0123456789'):c.find('s:v',ns) for c in row.findall('s:c',ns)}
+            xml_samples.append(tuple(float(cells[c].text) for c in ('A','B','D')))
+    assert samples == xml_samples
+    assert len(samples) == 927 and samples[0][0] == 0 and samples[-1][0] == 46.3
+    raw = read_table(path.name, data, "ESP32 исходные")
+    assert len(select_samples(raw, 0, 1, None, 's', 2)) > len(samples)
+    return {"samples":len(samples),"first":samples[0],"last":samples[-1],"all_xml_numbers_equal":True}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--browser')
+    parser.add_argument('--xlsx', type=Path)
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    checks, errors = [], []
+    result = {}
+    with tempfile.TemporaryDirectory(prefix='flexglove-recording-') as tmp, sync_playwright() as pw:
+        db = Path(tmp)/'qa.db'
+        st = Storage(db); st.put('pose_version','joints-v1'); st.close()
+        server = preview.start_server(db)
+        browser = None
+        try:
+            options = {"args":["--use-angle=swiftshader","--enable-unsafe-swiftshader"]}
+            if args.browser: options['executable_path'] = args.browser
+            browser = pw.chromium.launch(**options)
+            page = browser.new_page(viewport={"width":1366,"height":768})
+            page.on('pageerror',lambda e: errors.append(str(e)))
+            page.route('**/hand3d.js?*',preview.instrument)
+            page.goto(preview.URL+'/#signals')
+            fixture = Path(tmp)/'reference.xlsx'
+            book = Workbook(); ws = book.active; ws.title='Совмещенные данные'
+            ws.append(['Время','АЦП','Внутренний угол','Сгиб'])
+            for t, adc, a in [(0,405,0),(.5,400,60),(1,500,-10),(1.5,600,200),(2,574,30)]:
+                ws.append([t,adc,180-a,a])
+            book.create_sheet('Другой лист').append(['t','adc'])
+            book.save(fixture)
+            for width,height in [(1366,768),(640,480)]:
+                page.set_viewport_size({'width':width,'height':height})
+                select_file(page,fixture)
+                assert page.locator('#recordSheet').input_value() == 'Совмещенные данные'
+                assert page.locator('#recordAngle').input_value() == '3'
+                assert page.locator('#recordUnit').input_value() == 's'
+                # Ошибка в явных единицах не отключает уже работающий источник.
+                page.locator('#recordUnit').select_option('')
+                page.locator('#recordOpen').click()
+                page.wait_for_function("document.querySelector('#recordError').textContent.includes('единицы')")
+                page.locator('#recordUnit').select_option('s')
+                page.screenshot(path=str(OUT/f'import-{width}.png'))
+                page.locator('#recordOpen').click()
+                page.wait_for_function("window.__qaHands?.some(h=>h.container.id==='recordHand3d' && h.model?.kind==='gltf')")
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 60°')")
+                pause(page)
+                before, pose = state(page), hand(page)
+                assert before['channels'] == [] and before['source']['recording_view']['angle'] == 60
+                assert pose['angles']['index'] == {'proximal':0,'intermediate':60,'distal':0}
+                assert page.locator('#recordHand2d').evaluate("el=>getComputedStyle(el).display") == 'none'
+                page.locator('#filePlayback').scroll_into_view_if_needed()
+                page.screenshot(path=str(OUT/f'paused-{width}.png'))
+                page.wait_for_timeout(700)
+                assert state(page)['source'] == before['source'] and hand(page) == pose
+                started = time.monotonic()
+                page.locator('#filePlayback [data-playback="toggle"]').click()
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол -10°')")
+                assert time.monotonic()-started > .15
+                pause(page)
+                assert state(page)['source']['recording_view']['model_angle'] == 0
+                assert 'Ограничение модели' in page.locator('#filePlayback .record-values').inner_text()
+                lower = hand(page)
+                # Матрицы реально отрисованной glTF меняются только в назначенной цепочке.
+                assert pose['matrices']['index'] != lower['matrices']['index']
+                assert all(pose['matrices'][f] == lower['matrices'][f] for f in pose['matrices'] if f != 'index')
+                assert lower['angles']['index'] == {'proximal':0,'intermediate':0,'distal':0}
+                page.locator('#filePlayback [data-playback="toggle"]').click()
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 200°')")
+                pause(page)
+                assert hand(page)['angles']['index']['intermediate'] == 100
+                page.screenshot(path=str(OUT/f'clamped-{width}.png'))
+                page.locator('#filePlayback [data-playback="toggle"]').click()
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('Конец записи')")
+                assert state(page)['source']['recording_view']['angle'] == 30
+                ended = hand(page); page.wait_for_timeout(200); assert hand(page) == ended
+                page.locator('#filePlayback [data-playback="restart"]').click()
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 0°')")
+                pause(page)
+                assert not state(page)['source']['playback']['ended']
+                assert page.evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth')
+                assert state(page)['gesture_system']['triggered'] is None
+                assert not page.locator('.emoji-particle').count()
+                checks.append(f'{width}x{height}: import/errors/pause/resume/clamps/end/restart/rendered_matrices/overflow')
+            old_csv = Path(tmp)/'old.csv'
+            old_csv.write_text('Time (s);S1 (ADC);S2 (ADC)\n0;123;456\n10;124;457',encoding='utf-8')
+            page.locator('#replayFile').set_input_files(str(old_csv))
+            page.wait_for_selector('#recordDialog[open]')
+            assert page.locator('#recordMode').input_value() == 'legacy'
+            assert page.locator('#recordAngle').is_disabled() and page.locator('#recordJoint').is_disabled()
+            page.locator('#recordOpen').click()
+            page.wait_for_function("async () => (await (await fetch('/api/state')).json()).n_channels===2")
+            pause(page)
+            adc = state(page)
+            assert [c['raw'] for c in adc['channels']] == [123,456]
+            page.wait_for_timeout(200)
+            assert state(page)['channels'] == adc['channels'] and state(page)['stats']['total'] == adc['stats']['total']
+            paired_csv = Path(tmp)/'paired.csv'
+            paired_csv.write_text('t;adc;angle;helper\n0;321;45;999\n10;322;46;1000',encoding='utf-8')
+            page.locator('#replayFile').set_input_files(str(paired_csv))
+            page.wait_for_selector('#recordDialog[open]')
+            assert page.locator('#recordMode').input_value() == 'adc'
+            page.locator('#recordMode').select_option('reference')
+            page.locator('#recordAngle').select_option('2')
+            page.locator('#recordUnit').select_option('s')
+            page.locator('#recordJoint').select_option('middle:3')
+            page.locator('#recordOpen').click()
+            page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('АЦП 321')")
+            pause(page)
+            assert state(page)['n_channels'] == 0
+            assert hand(page)['angles']['middle'] == {'proximal':0,'intermediate':0,'distal':45}
+            checks.append('legacy CSV: two ADC channels and held values; mapped CSV: angle/helper excluded, explicit middle DIP')
+            if args.xlsx:
+                result['original'] = verify_original(args.xlsx)
+                page.set_viewport_size({'width':1366,'height':768})
+                select_file(page,args.xlsx)
+                page.locator('#recordOpen').click()
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('АЦП 405')")
+                first = hand(page)
+                page.wait_for_function("async () => (await (await fetch('/api/state')).json()).source.recording_view.time >= 4")
+                pause(page)
+                r = state(page)['source']['recording_view']
+                assert abs(hand(page)['angles']['index']['intermediate'] - min(100,max(0,r['angle']))) < 1e-10
+                assert first['matrices']['index'] != hand(page)['matrices']['index']
+                page.locator('#filePlayback').scroll_into_view_if_needed()
+                page.screenshot(path=str(OUT/'original-recording.png'))
+                page.locator('#filePlayback [data-playback="toggle"]').click()
+                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('Конец записи')",timeout=60000)
+                assert state(page)['source']['recording_view']['time'] == 46.3
+                checks.append('original: all 927 exact XML triples; actual playback 0..46.3; rendered glTF movement without calibration')
+            page.request.post(preview.URL+'/api/disconnect')
+            st = Storage(db)
+            assert st.get('calibration',{}) == {} and st.gestures() == []
+            st.close()
+            assert not errors, errors
+            result.update(checks=checks,page_errors=errors)
+            (OUT/('result-original.json' if args.xlsx else 'result.json')).write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+            print(json.dumps(result,ensure_ascii=True))
+        finally:
+            if browser: browser.close()
+            server.terminate(); server.wait(timeout=10)
+
+
+if __name__ == '__main__':
+    main()

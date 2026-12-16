@@ -66,6 +66,9 @@ jobs:
       - name: Three-point scale, charts, old references and restart (replay)
         timeout-minutes: 3
         run: python ../tools/qa_three_point.py
+      - name: Recorded reference angle, isolated hand movement and real pause
+        timeout-minutes: 3
+        run: python ../tools/qa_recording_viewer.py
       - name: Six sensor layout and real browser zoom
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke --joints
@@ -78,6 +81,7 @@ jobs:
             docs/analysis/img/review-regressions/*.png
             docs/analysis/img/review-regressions/esp32-stream/
             docs/analysis/img/review-regressions/three-point/
+            docs/analysis/img/review-regressions/recording-viewer/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

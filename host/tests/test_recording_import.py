@@ -1,0 +1,197 @@
+"""Импорт отдельно измеренного угла и настоящий останов источника."""
+import asyncio
+import base64
+import io
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+from flexglove.app import create_app
+from flexglove.parser import parse_message
+from flexglove.recording_import import MappedReplaySource, read_table, select_samples
+from flexglove.sources.replay import ReplaySource
+
+
+def workbook():
+    book = Workbook()
+    ws = book.active
+    ws.title = "Совмещенные данные"
+    ws.append(["Время", "АЦП", "Внутренний угол", "Сгиб"])
+    for row in [(0, 405, 173.411, 6.588999999999999), (.15, 400, 90, 90),
+                (.3, 560.123456789, 190, -10), (.45, 574, -20, 200)]:
+        ws.append(row)
+    raw = book.create_sheet("ESP32 исходные")
+    for row in [("t", "adc"), (0, 405), (.15, 400), (.3, 560), (.45, 574), (.6, 600)]:
+        raw.append(row)
+    out = io.BytesIO()
+    book.save(out)
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def csv_table(text):
+    return read_table("a.csv", base64.b64encode(text.encode()).decode())
+
+
+def test_xlsx_separate_columns_and_exact_values():
+    table = read_table("a.xlsx", workbook())
+    assert table.sheet == "Совмещенные данные"
+    assert table.describe()["suggestion"]["angle_column"] == 3
+    samples = select_samples(table, 0, 1, 3, "s", 2)
+    assert samples == [(r[0], r[1], r[3]) for r in table.rows[1:]]
+    assert samples[2][1] == 560.123456789
+    source = MappedReplaySource(lambda *_: None, lambda **_: None, table, samples, "reference", "index", 2)
+    assert all(len(values) == 1 for _, values in source.rows)
+    raw = read_table("a.xlsx", workbook(), "ESP32 исходные")
+    assert len(select_samples(raw, 0, 1, None, "s", 2)) == 5
+    with pytest.raises(ValueError):
+        select_samples(raw, 0, 1, 3, "s", 2)
+
+
+@pytest.mark.parametrize("column,unit,first", [(0, "s", 2), (10, "s", 2), (2, "minutes", 2), (2, "", 2), (2, "s", 0), (2, "s", 9)])
+def test_bad_mapping(column, unit, first):
+    with pytest.raises(ValueError):
+        select_samples(csv_table("t;adc;a\n0;1;2"), 0, 1, column, unit, first)
+
+
+@pytest.mark.parametrize("line", ["0;;2", "0;x;2", "0;nan;2", "0;inf;2", "0;2;", "0;2;text", "-1;2;3", ";2;3"])
+def test_bad_cell(line):
+    with pytest.raises(ValueError):
+        select_samples(csv_table("t;adc;a\n" + line), 0, 1, 2, "s", 2)
+
+
+@pytest.mark.parametrize("t", ["0", "-1"])
+def test_time_must_increase(t):
+    with pytest.raises(ValueError):
+        select_samples(csv_table("t;adc\n0;2\n" + t + ";3"), 0, 1, None, "s", 2)
+
+
+def test_units_decimal_comma_and_optional_angle():
+    samples = select_samples(csv_table("t;adc;helper\n1000;123,123456;ignored\n1050;124;ignored"), 0, 1, None, "ms", 2)
+    assert samples == [(1., 123.123456, None), (1.05, 124., None)]
+
+
+def test_legacy_proposal_requires_known_adc_headers():
+    assert csv_table("Time (s);S1 (ADC);S2 (ADC)\n0;1;2").describe()["legacy_csv"]
+    assert csv_table("Time (s);Sensor Value (ADC)\n0;1").describe()["legacy_csv"]
+    assert not csv_table("Time (s);ADC;angle;helper\n0;1;2;3").describe()["legacy_csv"]
+
+
+@pytest.mark.parametrize("name,data,sheet", [("a.xlsx", "invalid", None), ("a.xlsx", "AAAA", None),
+    ("a.txt", "", None), ("a.exe", "AAAA", None), ("a.xlsx", None, "missing")])
+def test_bad_file(name, data, sheet):
+    with pytest.raises(ValueError):
+        read_table(name, workbook() if data is None else data, sheet)
+
+
+def test_pause_preserves_remaining_interval_restart_and_end():
+    async def scenario():
+        emitted, status = [], {}
+        src = ReplaySource(lambda line: emitted.append((time.monotonic(), line)),
+                           lambda **kw: status.update(kw), "t;adc\n0;100\n.3;200\n.6;300", loop=False)
+        await src.start()
+        await asyncio.sleep(.05)
+        src.set_paused(True)
+        assert len(emitted) == 1
+        await asyncio.sleep(.4)
+        assert len(emitted) == 1 and status["playback"]["index"] == 0
+        resumed = time.monotonic()
+        src.set_paused(False)
+        await asyncio.sleep(.12)
+        assert len(emitted) == 1
+        await asyncio.sleep(.21)
+        assert len(emitted) == 2 and emitted[1][0] - resumed >= .20
+        await src._task
+        assert len(emitted) == 3 and src.ended
+        await src.restart()
+        await asyncio.sleep(.03)
+        src.set_paused(True)
+        assert len(emitted) == 4 and src.position == 0 and not src.ended
+        assert status["connected"]
+        await src.stop()
+        assert not status["connected"]
+    asyncio.run(scenario())
+
+
+def test_pause_at_timeout_boundary_does_not_deliver(monkeypatch):
+    async def scenario():
+        src = ReplaySource(lambda *_: None, lambda **_: None, "0;100")
+        async def boundary_timeout(awaitable, timeout):
+            awaitable.close()
+            src.set_paused(True)
+            raise asyncio.TimeoutError
+        monkeypatch.setattr(asyncio, "wait_for", boundary_timeout)
+        task = asyncio.create_task(src._wait_interval(.1))
+        await asyncio.sleep(.01)
+        assert not task.done()
+        src.set_paused(False)
+        await task
+    asyncio.run(scenario())
+
+
+def test_reference_api_isolated_no_calibration_audio_or_training(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "test.db")
+    engine = app.state.flex.engine
+    calibration = {"open": [100], "middle": [200], "fist": [300], "versions": ["three-point-v1"]}
+    engine.storage.put("calibration", calibration)
+    saved_settings = engine.storage.get("joint_map"), engine.storage.get("pose_version")
+    with TestClient(app) as c:
+        d = c.post("/api/recording/inspect", json={"name":"a.xlsx", "data_base64":workbook()}).json()
+        params = dict(token=d["token"], time_column=0, adc_column=1, angle_column=3,
+                      time_unit="s", first_row=2, mode="reference", finger="index", joint=2)
+        assert c.post("/api/recording/open", json={**params, "finger":None}).status_code == 400
+        assert c.post("/api/recording/open", json=params).status_code == 200
+        c.post("/api/replay/control", json={"action":"pause"})
+        first = c.get("/api/state").json()
+        assert first["channels"] == [] and first["n_channels"] == 0
+        assert c.post("/api/gestures/train", json={"name":"forbidden"}).status_code == 409
+        assert c.post("/api/audio/test/missing").status_code == 409
+        assert c.post("/api/calibration/wizard/open").status_code == 409
+        assert c.delete("/api/calibration").status_code == 409
+        assert c.post("/api/recording/start").status_code == 409
+        calls = []
+        monkeypatch.setattr(engine.gestures, "update", lambda *a, **k: calls.append("recognition"))
+        monkeypatch.setattr(engine.audio, "enqueue", lambda *a, **k: calls.append("audio"))
+        time.sleep(.2)
+        assert c.get("/api/state").json()["source"] == first["source"]
+        c.post("/api/replay/control", json={"action":"resume"})
+        time.sleep(.6)
+        final = c.get("/api/state").json()
+        assert final["source"]["playback"]["ended"]
+        r = final["source"]["recording_view"]
+        assert r["angle"] == 200 and r["model_angle"] == 100 and r["clamped"]
+        assert final["gesture_system"]["triggered"] is None
+        assert calls == []
+        assert engine.storage.get("calibration") == calibration
+        assert (engine.storage.get("joint_map"), engine.storage.get("pose_version")) == saved_settings
+        assert c.post("/api/replay/control", json={"action":"restart"}).status_code == 200
+        assert c.post("/api/disconnect").status_code == 200
+        assert not c.get("/api/state").json()["source"]["reference_view"]
+
+
+def test_adc_mapping_and_legacy_compatibility(tmp_path):
+    app = create_app(tmp_path / "a.db")
+    with TestClient(app) as c:
+        text = "t;adc;angle;helper\n0;123.123456;45;999\n10;124;46;1000"
+        data = c.post("/api/recording/inspect", json={"name":"a.csv", "data_base64":base64.b64encode(text.encode()).decode()}).json()
+        args = dict(token=data["token"],time_column=0,adc_column=1,angle_column=2,time_unit="s",first_row=2,mode="adc")
+        assert c.post("/api/recording/open",json=args).status_code == 200
+        time.sleep(.02)
+        assert [ch["raw"] for ch in c.get("/api/state").json()["channels"]] == [123.123456]
+        assert c.post("/api/recording/open",json={**args,"adc_column":99}).status_code == 400
+        assert c.get("/api/state").json()["source"]["connected"]
+        c.post("/api/connect",json={"kind":"replay","text":"t;s1;s2\n0;123;456\n10;124;457"})
+        time.sleep(.02)
+        assert [ch["raw"] for ch in c.get("/api/state").json()["channels"]] == [123,456]
+
+
+@pytest.mark.parametrize("value", [1e-5, 1e20, 1e-20, -1e-7])
+def test_mapped_adc_scientific_notation_not_lost(value):
+    table = csv_table(f"t;adc\n0;{value}")
+    samples = select_samples(table, 0, 1, None, "s", 2)
+    delivered = []
+    src = MappedReplaySource(delivered.append, lambda **_: None, table, samples, "adc", None, None)
+    src.position = 0
+    src._emit(*src.rows[0])
+    assert parse_message(delivered[0])[0].values == (value,)

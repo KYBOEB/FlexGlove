@@ -24,6 +24,7 @@ from .engine import FINGERS, Engine
 from .parser import SerialFormat
 from .sources import BleSource, MockSource, ReplaySource, SerialSource, Source, list_serial_ports, scan_ble
 from .storage import Storage
+from .recording_import import MappedReplaySource, read_table, select_samples
 
 log = logging.getLogger("flexglove")
 # На Windows реестр иногда сопоставляет .js с text/plain — тогда браузер откажется загружать ES-модуль
@@ -68,6 +69,28 @@ class ConnectRequest(BaseModel):
 class BindingRequest(BaseModel):
     combo: str = Field(pattern=r"^[01]{1,8}$")
     action_id: str | None = None
+
+
+class InspectRecordingRequest(BaseModel):
+    name: str = Field(max_length=255)
+    data_base64: str = Field(max_length=34_000_000)
+    sheet: str | None = None
+
+
+class OpenRecordingRequest(BaseModel):
+    token: str
+    time_column: int
+    adc_column: int
+    angle_column: int | None = None
+    time_unit: str
+    first_row: int = 2
+    mode: Literal["adc", "reference"]
+    finger: str | None = None
+    joint: int | None = None
+
+
+class PlaybackRequest(BaseModel):
+    action: Literal["pause", "resume", "restart"]
 
 
 class RoleModel(BaseModel):
@@ -125,6 +148,8 @@ class AppState:
         self.engine = Engine(self.storage, data_dir)
         self.source: Source | None = None
         self.lock = asyncio.Lock()
+        self.recording_table = None
+        self.recording_token = None
 
     async def disconnect(self) -> None:
         if self.source is not None:
@@ -132,7 +157,8 @@ class AppState:
                 await self.source.stop()
             finally:
                 self.source = None
-        self.engine.on_source_status(kind=None, name=None, connected=False, message="Не подключено")
+        self.engine.on_source_status(kind=None, name=None, connected=False, playback=None,
+                                    recording_view=None, reference_view=False, message="Не подключено")
 
     async def connect(self, req: ConnectRequest) -> None:
         async with self.lock:
@@ -262,6 +288,8 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
 
     @app.post("/api/audio/test/{gesture_id}")
     async def test_audio(gesture_id: str):
+        if engine.source_info.get("reference_view"):
+            raise HTTPException(409, "В эталонном просмотре аудио отключено")
         gesture = next((t for t in engine.gestures.templates if t["id"] == gesture_id), None)
         if gesture is None:
             raise HTTPException(404, "Жест не найден")
@@ -273,6 +301,50 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
         return engine.audio.snapshot()
 
     # ---------- подключение ----------
+    @app.post("/api/recording/inspect")
+    async def inspect_recording(req: InspectRecordingRequest):
+        try:
+            table = await asyncio.to_thread(read_table, req.name, req.data_base64, req.sheet)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        async with state.lock:
+            state.recording_token = uuid.uuid4().hex
+            state.recording_table = table
+            return {**table.describe(), "token": state.recording_token}
+
+    @app.post("/api/recording/open")
+    async def open_recording(req: OpenRecordingRequest):
+        async with state.lock:
+            if req.token != state.recording_token or state.recording_table is None:
+                raise HTTPException(409, "Выберите файл заново: таблица просмотра уже заменена")
+            try:
+                samples = await asyncio.to_thread(select_samples, state.recording_table, req.time_column,
+                    req.adc_column, req.angle_column, req.time_unit, req.first_row)
+                src = MappedReplaySource(engine.on_raw, engine.on_source_status, state.recording_table,
+                                         samples, req.mode, req.finger, req.joint)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            await state.disconnect()
+            if req.mode == "reference":
+                engine.recorder.stop()
+            state.source = src
+            await src.start()
+            return engine.snapshot()["source"]
+
+    @app.post("/api/replay/control")
+    async def playback_control(req: PlaybackRequest):
+        async with state.lock:
+            if not isinstance(state.source, ReplaySource):
+                raise HTTPException(409, "Нет источника воспроизведения")
+            if req.action == "restart":
+                engine._suspend_gestures("Повтор записи: сначала выйдите из позы")
+                await state.source.restart()
+            else:
+                if req.action == "pause":
+                    engine._suspend_gestures("Пауза записи: новые измерения не поступают")
+                state.source.set_paused(req.action == "pause")
+            return engine.snapshot()["source"]
+
     @app.get("/api/ble/scan")
     async def ble_scan(timeout: float = 5.0):
         try:
