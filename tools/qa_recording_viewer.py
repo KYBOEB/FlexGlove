@@ -176,28 +176,45 @@ def main():
                 assert 0 < advancing <= time.monotonic() - started + .1
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол -10°')")
                 assert time.monotonic()-started > .15
-                pause(page)
-                assert state(page)['source']['recording_view']['model_angle'] == 0
-                assert 'Ограничение модели' in page.locator('#filePlayback .record-values').inner_text()
-                lower = hand(page)
-                # Матрицы реально отрисованной glTF меняются только в назначенной цепочке.
-                assert pose['matrices']['index'] != lower['matrices']['index']
-                assert all(pose['matrices'][f] == lower['matrices'][f] for f in pose['matrices'] if f != 'index')
-                assert lower['angles']['index'] == {'proximal':0,'intermediate':0,'distal':0}
-                page.locator('#filePlayback [data-playback="toggle"]').click()
-                page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 200°')")
-                pause(page)
-                assert hand(page)['angles']['index']['intermediate'] == 100
-                assert page.locator('#filePlayback [data-playback="toggle"]').evaluate('el=>el.getBoundingClientRect().top+scrollY') == controls_y
-                page.screenshot(path=str(OUT/f'clamped-{width}.png'))
-                page.locator('#filePlayback [data-playback="toggle"]').click()
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('Конец записи')")
-                assert state(page)['source']['recording_view']['angle'] == 30
+                final = state(page)['source']
+                assert final['recording_view']['angle'] == 30 and final['recording_view']['time'] == 8.2
+                assert final['playback']['index'] == 164 and final['playback']['count'] == 165
+                page.wait_for_function("window.__qaHands.find(h=>h.container.id==='recordHand3d').angleCurrent.index.intermediate===30")
                 ended = hand(page); page.wait_for_timeout(200); assert hand(page) == ended
+                assert ended['matrices']['index'] != pose['matrices']['index']
+                assert all(ended['matrices'][f] == pose['matrices'][f] for f in pose['matrices'] if f != 'index')
                 page.locator('#filePlayback [data-playback="restart"]').click()
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 0°')")
                 pause(page)
                 assert not state(page)['source']['playback']['ended']
+                # Границы модели проверяем отдельно от скорости клика в
+                # меняющейся записи: постоянный вход -10/200 остаётся тем же
+                # при любой задержке WebDriver. Источник и пауза настоящие.
+                for angle, adc, displayed in [(-10,500,0),(200,600,100)]:
+                    boundary = Path(tmp)/f'boundary-{angle}.xlsx'
+                    boundary_book=Workbook(); sheet=boundary_book.active; sheet.title='Совмещенные данные'
+                    sheet.append(['Время','АЦП','Внутренний угол','Сгиб'])
+                    sheet.append([0,adc,180-angle,angle]); sheet.append([10,adc,180-angle,angle])
+                    boundary_book.save(boundary)
+                    select_file(page,boundary)
+                    with page.expect_response(lambda r:r.url.endswith('/api/recording/open')) as opened:
+                        page.locator('#recordOpen').click()
+                    assert opened.value.ok
+                    page.wait_for_function("""angle => {
+                      const text=document.querySelector('#filePlayback .record-values').textContent;
+                      return text.startsWith('Воспроизведение') && text.includes(`эталонный угол ${angle}°`);
+                    }""",arg=angle)
+                    pause(page)
+                    source=state(page)['source']; r=source['recording_view']; current=hand(page)
+                    assert source['name']==boundary.name
+                    assert (r['time'],r['adc'],r['angle'],r['model_angle'],r['clamped']) == (0,adc,angle,displayed,True)
+                    assert 'Ограничение модели' in page.locator('#filePlayback .record-values').inner_text()
+                    assert current['angles']['index'] == {'proximal':0,'intermediate':displayed,'distal':0}
+                    assert current['matrices']['index'] != pose['matrices']['index']
+                    assert all(current['matrices'][f] == pose['matrices'][f] for f in pose['matrices'] if f != 'index')
+                    assert page.locator('#filePlayback [data-playback="toggle"]').evaluate('el=>el.getBoundingClientRect().top+scrollY') == controls_y
+                    if angle==200: page.screenshot(path=str(OUT/f'clamped-{width}.png'))
                 assert page.evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth')
                 assert state(page)['gesture_system']['triggered'] is None
                 assert not page.locator('.emoji-particle').count()
