@@ -16,6 +16,7 @@ from xml.etree import ElementTree as ET
 from openpyxl import Workbook
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
+from qa_laptop_layout import THROTTLE
 
 sys.path.insert(0, str(preview.ROOT / "host"))
 from flexglove.recording_import import read_table, select_samples
@@ -53,7 +54,15 @@ def hand(page):
 def pause(page):
     page.locator('#filePlayback [data-playback="toggle"]').click()
     page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('Пауза')")
-    page.wait_for_timeout(80)  # после подтверждённого WS — кадр рендера
+    src = state(page)['source']
+    r = src.get('recording_view')
+    if src.get('reference_view') and r:
+        key = (['metacarpalAcross','proximal','distal'] if r['finger']=='thumb'
+               else ['proximal','intermediate','distal'])[r['joint']-1]
+        page.wait_for_function("""([f,key,angle]) => {
+          const h=window.__qaHands.find(h=>h.container.id==='recordHand3d');
+          return h && Math.abs(h.angleCurrent[f][key]-angle)<1e-10;
+        }""",arg=[r['finger'],key,r['model_angle']])
 
 
 def select_file(page, path, finger="index:2"):
@@ -99,6 +108,9 @@ def main():
             if args.browser: options['executable_path'] = args.browser
             browser = pw.chromium.launch(**options)
             page = browser.new_page(viewport={"width":1366,"height":768})
+            # Как и в остальных 3D-QA: разгружаем SwiftShader, не меняя часы
+            # источника, интервалы записи, DOM-ввод и проверяемые углы.
+            page.add_init_script(THROTTLE)
             page.on('pageerror',lambda e: errors.append(str(e)))
             page.route('**/hand3d.js?*',instrument)
             page.goto(preview.URL+'/#signals')
