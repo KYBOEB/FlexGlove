@@ -59,9 +59,8 @@ def start_server(db):
     raise RuntimeError("Тестовый сервер не запустился")
 
 
-def instrument(route):
-    response = route.fetch()
-    source = response.text().replace(
+def instrument_source(source):
+    return source.replace(
         "return new Hand3D(container, options);",
         """const h = new Hand3D(container, options);
         const originalRender=h.renderer.render.bind(h.renderer);
@@ -74,10 +73,18 @@ def instrument(route):
                 .map(k=>Math.abs(h.angleCurrent[f][k]-h.mirror.angleCurrent[f][k])))),
               bendError:Math.max(...Object.keys(h.bendCurrent).map(f=>Math.abs(h.bendCurrent[f]-h.mirror.bendCurrent[f])))};
           }
-          return originalRender(...args);
+          const result=originalRender(...args);
+          h.__qaFrameModel=h.model;
+          h.__qaFrameViewport={width:h.container.clientWidth,height:h.container.clientHeight,
+            viewWidth:h.camera.view?.fullWidth,viewHeight:h.camera.view?.fullHeight};
+          return result;
         };
         (window.__qaHands ||= []).push(h); return h;""")
-    route.fulfill(response=response, body=source)
+
+
+def instrument(route):
+    response = route.fetch()
+    route.fulfill(response=response, body=instrument_source(response.text()))
 
 
 def wait_images(page):

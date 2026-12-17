@@ -452,6 +452,7 @@ class Hand3D {
 
   _resize() {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    this._viewportWidth = w; this._viewportHeight = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // центр кадра — середина видимой части: окно проекции сдвигается на половину разницы отступов
@@ -485,7 +486,12 @@ class Hand3D {
       this.syncView(this.mirror);
     }
     this.controls.update();
-    if (this.container.offsetParent) this.renderer.render(this.scene, this.camera);
+    if (this.container.offsetParent) {
+      // ResizeObserver может прийти после первого кадра показанной вкладки.
+      // Камера и буфер должны соответствовать текущему размеру уже в этом кадре.
+      if (this._viewportWidth !== this.container.clientWidth || this._viewportHeight !== this.container.clientHeight) this._resize();
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   /** Без интерполяции: снимок должен совпадать с медианой сохранённого эталона. */

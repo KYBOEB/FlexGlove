@@ -181,9 +181,22 @@ def zoom_value(worker):
     }""")
 
 
+def wait_hand_frame(page, timeout=10000):
+    # Ждём кадр текущей модели и текущего размера, а не достижения нужной
+    # геометрии. Само центрирование и границы по-прежнему проверяются отдельно.
+    page.wait_for_function("""() => {
+      const h=window.__qaHands?.[0];
+      if(!h?.container.offsetParent)return true;
+      const frame=h.__qaFrameViewport,w=h.container.clientWidth,height=h.container.clientHeight;
+      return !!h.model && h.__qaFrameModel===h.model && frame?.width===w && frame.height===height
+        && frame.viewWidth===w && frame.viewHeight===height;
+    }""", polling=50, timeout=timeout)
+
+
 def capture(page, rows, label, baseline, screenshot=True):
     page.wait_for_timeout(160)
     long_values(page)
+    wait_hand_frame(page)
     row = {"case": label, **page.evaluate(MEASURE)}
     rows.append(row)
     if screenshot:

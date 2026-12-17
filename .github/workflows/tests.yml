@@ -48,6 +48,9 @@ jobs:
       - name: Relative ADC recording, real glTF joints, pause and laptop zoom
         timeout-minutes: 3
         run: python ../tools/qa_adc_relative.py
+      - name: Camera viewport with delayed observer and broken projection controls
+        timeout-minutes: 2
+        run: python ../tools/qa_viewport_sync.py
       - name: File and sheet selection races and original-code negative control
         timeout-minutes: 3
         run: |
