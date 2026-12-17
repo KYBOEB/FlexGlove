@@ -8,12 +8,36 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
 from qa_laptop_layout import THROTTLE
+from qa_state_wait import StateWaitTimeout, wait_state
 
 OUT = preview.ROOT / "docs/analysis/img/review-regressions/six-sensors"
+
+
+def wait_raw(page, values, *, timeout_ms=30_000):
+    return wait_state(page, lambda s: [c['raw'] for c in s['channels']] == values
+                      and all(not c['stale'] for c in s['channels']), timeout_ms=timeout_ms)
+
+
+def check_state_wait(page):
+    # Настоящий источник меняет уровень только через секунду. Новое ожидание
+    # не может принять прежний уровень за будущий; недостижимый уровень — отказ.
+    started = time.monotonic()
+    assert page.request.post(preview.URL + '/api/connect', data={'kind':'replay',
+        'text':'Time (s);S1\n0;200\n1;400\n10;400', 'loop':False}).ok
+    wait_raw(page, [200], timeout_ms=1000)
+    wait_raw(page, [400], timeout_ms=3000)
+    assert time.monotonic() - started >= .8
+    try:
+        wait_raw(page, [999], timeout_ms=250)
+    except StateWaitTimeout:
+        pass
+    else:
+        raise AssertionError('Ожидание пропустило неизменившийся сигнал')
 
 
 def main():
@@ -44,6 +68,8 @@ def main():
                 sockets.append(route)
                 route.connect_to_server()
             page.route_web_socket("**/ws", socket)
+            check_state_wait(page)
+            checks.append('server_state_waits_for_real_transition_and_rejects_unchanged_signal')
             assert page.request.post(preview.URL + "/api/settings", data={"pose_version": "joints-v1"}).ok
             assert page.request.post(preview.URL + "/api/connect", data={"kind": "mock", "n_channels": 6}).ok
             page.goto(preview.URL + "/#settings")
@@ -185,12 +211,12 @@ def main():
             page.screenshot(path=str(OUT / "calibration-open.png"))
             page.wait_for_function("!document.querySelector('#wzGo').hidden")
             page.wait_for_function("document.querySelector('#wzGo').textContent.includes('промежуточное')")
-            page.wait_for_function("async value => (await (await fetch('/api/state')).json()).channels[0].raw===value", arg=middles[0])
+            wait_raw(page, middles)
             page.locator("#wzGo").click()
             page.wait_for_function("document.querySelector('#wzCount').textContent.includes('Замер')")
             page.screenshot(path=str(OUT / "calibration-middle-640.png"))
             page.wait_for_function("!document.querySelector('#wzGo').hidden")
-            page.wait_for_function("async value => (await (await fetch('/api/state')).json()).channels[0].raw===value", arg=fists[0])
+            wait_raw(page, fists)
             page.locator("#wzGo").click()
             page.wait_for_function("!document.querySelector('#wzReview').hidden")
             assert [r["grade"] for r in preview.state(page)["wizard"]["summary"]] == ["good"] * 6
