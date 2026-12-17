@@ -10,7 +10,7 @@ from openpyxl import Workbook
 
 from flexglove.app import create_app
 from flexglove.parser import parse_message
-from flexglove.recording_import import MappedReplaySource, read_table, select_samples
+from flexglove.recording_import import MappedReplaySource, adc_extent, read_table, select_samples
 from flexglove.sources.replay import ReplaySource
 
 
@@ -195,3 +195,101 @@ def test_mapped_adc_scientific_notation_not_lost(value):
     src.position = 0
     src._emit(*src.rows[0])
     assert parse_message(delivered[0])[0].values == (value,)
+
+
+@pytest.mark.parametrize("direction,expected", [("increasing", [0, .25, 1, 1]), ("decreasing", [1, .75, 0, 0])])
+def test_relative_linear_selected_range_clamps_without_raw_pipeline(direction, expected):
+    table = csv_table("t;adc;helper\n0;50;ignored\n1;125;ignored\n2;200;ignored\n3;250;ignored")
+    samples = select_samples(table, 0, 1, None, 's', 2)
+    status, raw = {}, []
+    src = MappedReplaySource(raw.append, lambda **kw: status.update(kw), table, samples,
+                             'relative', 'thumb', 1, 100, 200, direction)
+    for i, bend in enumerate(expected):
+        src.position = i; src._emit(*src.rows[i])
+        r = status['recording_view']
+        assert r['adc'] == samples[i][1] and r['time'] == samples[i][0]
+        assert r['angle'] is None and r['bend'] == bend and r['model_angle'] == bend * 35
+        assert r['clamped'] == (i in (0, 3))
+        assert (r['view_range']['min'], r['view_range']['max']) == (50, 250)
+    assert raw == []
+
+
+@pytest.mark.parametrize("low,high", [(100,100),(100,114.99),(200,100),(float('nan'),200),
+                                       (100,float('inf')),(None,200),(-1e308,1e308)])
+def test_relative_bad_view_range(low, high):
+    table = csv_table('t;adc\n0;100\n1;200')
+    with pytest.raises(ValueError, match='границы'):
+        MappedReplaySource(lambda *_: None, lambda **_: None, table,
+            select_samples(table,0,1,None,'s',2),'relative','index',2,low,high)
+
+
+@pytest.mark.parametrize("last", [100, 101, 114.99])
+def test_relative_flat_signal_cannot_be_amplified_by_custom_range(last):
+    table = csv_table(f't;adc\n0;100\n1;{last}')
+    samples = select_samples(table,0,1,None,'s',2)
+    assert not adc_extent(samples)['valid']
+    with pytest.raises(ValueError, match='Сигнал постоянный'):
+        MappedReplaySource(lambda *_: None, lambda **_: None, table,samples,'relative','index',2,0,4095)
+
+
+def test_relative_api_range_isolation_and_source_preserved_on_errors(tmp_path, monkeypatch):
+    app = create_app(tmp_path/'a.db')
+    engine = app.state.flex.engine
+    calibration = {'open':[405], 'middle':[500], 'fist':[600], 'versions':['three-point-v1']}
+    engine.storage.put('calibration',calibration)
+    protected = {k: engine.storage.get(k) for k in ('calibration','finger_map','joint_map','pose_version')}
+    with TestClient(app) as c:
+        d = c.post('/api/recording/inspect',json={'name':'a.csv','data_base64':base64.b64encode(
+            b'helper;ADC;time\nignore;100;1000\nignore;150;1200\nignore;200;1400').decode()}).json()
+        args = dict(token=d['token'],time_column=2,adc_column=1,time_unit='ms',first_row=2,
+                    mode='relative',finger='middle',joint=3,view_min=125,view_max=175)
+        assert c.post('/api/recording/range',json=args).json() == {
+            'min':100,'max':200,'valid':True,'minimum_span':15,'message':''}
+        assert c.post('/api/recording/open',json={**args,'finger':None}).status_code == 400
+        assert c.post('/api/recording/open',json={**args,'direction':'bad'}).status_code == 422
+        assert c.post('/api/recording/open',json=args).is_success
+        time.sleep(.02)
+        c.post('/api/replay/control',json={'action':'pause'})
+        first = c.get('/api/state').json()
+        assert first['source']['relative_view'] and not first['source']['reference_view']
+        assert first['channels'] == []
+        assert c.post('/api/recording/open',json={**args,'view_max':125}).status_code == 400
+        assert c.get('/api/state').json()['source'] == first['source']
+        assert c.post('/api/gestures/train',json={'name':'forbidden'}).status_code == 409
+        assert c.post('/api/audio/test/missing').status_code == 409
+        assert c.post('/api/calibration/wizard/open').status_code == 409
+        assert c.delete('/api/calibration').status_code == 409
+        assert c.post('/api/recording/start').status_code == 409
+        calls = []
+        monkeypatch.setattr(engine.gestures,'update',lambda *a,**kw:calls.append('recognition'))
+        monkeypatch.setattr(engine.audio,'enqueue',lambda *a,**kw:calls.append('audio'))
+        time.sleep(.25)
+        assert c.get('/api/state').json()['source'] == first['source']
+        c.post('/api/replay/control',json={'action':'resume'})
+        time.sleep(.5)
+        final = c.get('/api/state').json()['source']
+        assert final['playback']['ended'] and final['recording_view']['bend'] == 1
+        assert calls == []
+        assert {k:engine.storage.get(k) for k in protected} == protected
+        c.post('/api/disconnect')
+        assert not c.get('/api/state').json()['source']['relative_view']
+        c.post('/api/connect',json={'kind':'replay','text':'t;adc\n0;123\n10;200'})
+        time.sleep(.02)
+        assert not c.get('/api/state').json()['source']['relative_view']
+        assert c.get('/api/state').json()['channels'][0]['raw'] == 123
+
+
+def test_relative_without_any_saved_calibration(tmp_path):
+    app = create_app(tmp_path/'empty.db')
+    engine = app.state.flex.engine
+    assert engine.storage.get('calibration') is None
+    with TestClient(app) as c:
+        d = c.post('/api/recording/inspect',json={'name':'a.csv','data_base64':base64.b64encode(
+            b'Time (s);S1\n0;400\n10;3186').decode()}).json()
+        args = dict(token=d['token'],time_column=0,adc_column=1,time_unit='s',mode='relative',
+                    finger='index',joint=2,view_min=400,view_max=3186)
+        assert c.post('/api/recording/open',json=args).is_success
+        time.sleep(.02)
+        r = c.get('/api/state').json()['source']['recording_view']
+        assert r['adc'] == 400 and r['bend'] == 0
+        assert engine.storage.get('calibration') is None

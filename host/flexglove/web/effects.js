@@ -28,7 +28,7 @@
     reset() { this.clear(); this.cursor.reset(); }
     update(state) {
       const event = this.cursor.accept(state);
-      if (state.source?.reference_view || !state.effects_enabled || this.motion.matches || document.hidden) { this.clear(); return; }
+      if (state.source?.reference_view || state.source?.relative_view || !state.effects_enabled || this.motion.matches || document.hidden) { this.clear(); return; }
       const emoji = EMOJI[event?.effect] || [];
       if (!emoji.length) return;
       for (let i = 0; i < 6 && this.particles.size < 18; i++) {

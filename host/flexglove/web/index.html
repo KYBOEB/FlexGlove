@@ -133,6 +133,7 @@
       <div class="row"><button data-playback="toggle">Пауза</button><button data-playback="restart">Сначала</button><a href="#hand">Рука крупно</a></div>
       <p class="record-values" role="status"></p>
       <p class="hint">Мастер удержания поз предназначен для живой калибровки. Произвольная запись не заменяет замеры поз; min/max записи не используются как калибровка.</p>
+      <p id="relativeDisclaimer" class="hint" hidden>Приблизительное движение по диапазону сигнала. Границы не означают измеренные положения прямого пальца и кулака; углы модели не являются измеренными физическими углами. Диапазон действует только при просмотре. Обучение, распознавание, аудио и эффекты отключены.</p>
       <div id="recordScene" class="record-scene" hidden>
         <div id="recordHand3d" class="hand3d" hidden></div>
         <svg id="recordHand2d" class="hand"></svg>
@@ -353,13 +354,21 @@
   <p id="recordFileName"></p>
   <div class="record-fields">
     <label for="recordSheet">Лист</label><select id="recordSheet"></select>
-    <label for="recordMode">Движение руки</label><select id="recordMode"><option value="reference">По углу из файла</option><option value="adc">По АЦП · существующая калибровка</option><option value="legacy">Прежний CSV · все каналы АЦП</option></select>
+    <label for="recordMode">Движение руки</label><select id="recordMode"><option value="reference">По углу из файла</option><option value="relative">По АЦП · относительное движение</option><option value="adc">По АЦП · существующая калибровка</option><option value="legacy">Прежний CSV · все каналы АЦП</option></select>
     <label for="recordTime">Столбец времени</label><select id="recordTime"></select>
     <label for="recordUnit">Единицы времени</label><select id="recordUnit"><option value="">Выберите явно</option><option value="s">Секунды</option><option value="ms">Миллисекунды</option></select>
     <label for="recordAdc">Столбец АЦП</label><select id="recordAdc"></select>
     <label for="recordAngle">Эталонный угол, градусы</label><select id="recordAngle"></select>
     <label for="recordFirstRow">Первая строка данных</label><input id="recordFirstRow" type="number" min="1" value="2">
     <label for="recordJoint">Сустав записи</label><select id="recordJoint"><option value="">Выберите сустав вручную</option></select>
+  </div>
+  <div id="recordRange" hidden>
+    <p id="recordExtent" class="hint" role="status"></p>
+    <div class="record-fields">
+      <label for="recordMin">Нижняя граница просмотра, АЦП</label><input id="recordMin" type="number" step="any">
+      <label for="recordMax">Верхняя граница просмотра, АЦП</label><input id="recordMax" type="number" step="any">
+      <label for="recordDirection">Направление сгиба</label><select id="recordDirection"><option value="increasing">Сгиб при росте АЦП</option><option value="decreasing">Сгиб при снижении АЦП</option></select>
+    </div>
   </div>
   <p id="recordModeHint" class="hint"></p>
   <p class="hint">Для «Совмещенные данные»: A — секунды, B — АЦП, D — сгиб Kinovea. Внутренний угол C и прочие столбцы не становятся сенсорами. Неизмеренные суставы остаются в исходной позе.</p>

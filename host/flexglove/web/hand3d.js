@@ -377,7 +377,7 @@ class Hand3D {
 
   /** q — ориентация руки в мире [w, x, y, z] (ядро: orientation.q_world) или null — исходная поза «пальцы вверх»;
       bends — {палец: 0..1}; sensed — множество пальцев с сенсором; hand — "right" | "left". */
-  setTarget({ q, bends, joints, sensed, hand, immediate = false }) {
+  setTarget({ q, bends, joints, sensed, hand, immediate = false, preserveRest = false }) {
     this.immediate = immediate;
     if (hand) this.setHand(hand);
     this._setWorldQuat(q || Q_DEFAULT_WORLD);
@@ -387,7 +387,7 @@ class Hand3D {
       if (changed) this._applyGhost();
     }
     for (const f of FINGERS) this.bendTarget[f] = this.sensed.has(f) ? Math.min(1, Math.max(0, bends?.[f] ?? 0)) : NEUTRAL_BEND;
-    this.angleTarget = joints ? Object.fromEntries(FINGERS.map(f => [f, independentAngles(f, joints[f])])) : null;
+    this.angleTarget = joints ? Object.fromEntries(FINGERS.map(f => [f, independentAngles(f, joints[f], preserveRest)])) : null;
   }
 
   /** «Вид по умолчанию»: камера сверху-сбоку на расстоянии кадрирования (вращение мышью сбрасывается). */

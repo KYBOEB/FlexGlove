@@ -45,6 +45,9 @@ jobs:
       - name: Recorded reference angle, isolated hand movement and real pause
         timeout-minutes: 3
         run: python ../tools/qa_recording_viewer.py
+      - name: Relative ADC recording, real glTF joints, pause and laptop zoom
+        timeout-minutes: 3
+        run: python ../tools/qa_adc_relative.py
       - name: File and sheet selection races and original-code negative control
         timeout-minutes: 3
         run: |
@@ -89,6 +92,7 @@ jobs:
             docs/analysis/img/review-regressions/three-point/
             docs/analysis/img/review-regressions/recording-viewer/
             docs/analysis/img/review-regressions/recording-selection/
+            docs/analysis/img/review-regressions/adc-relative/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

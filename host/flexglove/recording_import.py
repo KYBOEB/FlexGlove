@@ -22,6 +22,15 @@ from .sources.replay import ReplaySource
 MAX_ROWS = 200_000
 MAX_COLUMNS = 256
 JOINT_LIMITS = {"thumb": (35, 50, 70), **{f: (85, 100, 67) for f in ("index", "middle", "ring", "pinky")}}
+MIN_VIEW_SPAN = 15.0
+
+
+def adc_extent(samples) -> dict:
+    low, high = min(s[1] for s in samples), max(s[1] for s in samples)
+    span = high - low
+    valid = math.isfinite(span) and span >= max(MIN_VIEW_SPAN, max(abs(low), abs(high)) * 1e-12)
+    return {"min": low, "max": high, "valid": valid, "minimum_span": MIN_VIEW_SPAN,
+            "message": "" if valid else "Сигнал постоянный или диапазон слишком мал: требуется не менее 15 единиц АЦП. Относительное движение недоступно, чтобы не растягивать шум."}
 
 
 @dataclass
@@ -136,29 +145,54 @@ class MappedReplaySource(ReplaySource):
     mapped = True
 
     def __init__(self, on_raw, on_status, table: RecordingTable, samples, mode: str,
-                 finger: str | None, joint: int | None):
+                 finger: str | None, joint: int | None, view_min: float | None = None,
+                 view_max: float | None = None, direction: str = "increasing"):
         super().__init__(on_raw, on_status, "0;0", name=table.name, loop=False)
-        if mode not in ("adc", "reference"):
+        if mode not in ("adc", "reference", "relative"):
             raise ValueError("Неизвестный режим просмотра")
         if mode == "reference" and (finger not in JOINT_LIMITS or joint not in (1, 2, 3)
                                     or any(s[2] is None for s in samples)):
             raise ValueError("Для просмотра угла выберите столбец угла и один сустав")
+        self.extent = adc_extent(samples)
+        if mode == "relative":
+            if finger not in JOINT_LIMITS or joint not in (1, 2, 3):
+                raise ValueError("Выберите один сустав записи вручную")
+            if not self.extent["valid"]:
+                raise ValueError(self.extent["message"])
+            if (view_min is None or view_max is None or not math.isfinite(view_min)
+                    or not math.isfinite(view_max) or not math.isfinite(view_max - view_min)
+                    or view_max - view_min < max(MIN_VIEW_SPAN, max(abs(view_min), abs(view_max)) * 1e-12)):
+                raise ValueError("Задайте конечные границы просмотра: максимум должен быть выше минимума не менее чем на 15 единиц АЦП")
+            if direction not in ("increasing", "decreasing"):
+                raise ValueError("Выберите направление сгиба")
+        self.view_min, self.view_max, self.direction = view_min, view_max, direction
         self.samples, self.mode, self.finger, self.joint = samples, mode, finger, joint
         self.rows = [(t, [adc]) for t, adc, _ in samples]
         self.sheet = table.sheet
 
     async def start(self) -> None:
         self.on_status(kind=self.kind, name=self.name, connected=True, reference_view=self.mode == "reference",
+                       relative_view=self.mode == "relative",
                        recording_view=None, message=f"Запись: {self.sheet} · {len(self.rows)} отсчётов")
         await self.restart()
 
     def _emit(self, t, values) -> None:
         angle = self.samples[self.position][2]
-        limit = JOINT_LIMITS[self.finger][self.joint - 1] if self.mode == "reference" else None
-        displayed = min(limit, max(0, angle)) if limit is not None else None
+        limit = JOINT_LIMITS[self.finger][self.joint - 1] if self.mode in ("reference", "relative") else None
+        bend = None
+        if self.mode == "relative":
+            fraction = (values[0] - self.view_min) / (self.view_max - self.view_min)
+            bend = min(1., max(0., fraction if self.direction == "increasing" else 1 - fraction))
+            displayed, clamped = bend * limit, fraction < 0 or fraction > 1
+        else:
+            displayed = min(limit, max(0, angle)) if limit is not None else None
+            bend = displayed / limit if limit is not None else None
+            clamped = displayed != angle if limit is not None else False
         self.on_status(recording_view={"time": t, "adc": values[0], "angle": angle,
             "finger": self.finger, "joint": self.joint, "model_angle": displayed,
-            "limit": limit, "clamped": displayed != angle if limit is not None else False,
-            "bend": displayed / limit if limit is not None else None, "sheet": self.sheet})
+            "limit": limit, "clamped": clamped, "mode": self.mode,
+            "bend": bend, "sheet": self.sheet,
+            "view_range": {**self.extent, "low": self.view_min, "high": self.view_max,
+                           "direction": self.direction} if self.mode == "relative" else None})
         if self.mode == "adc":
             self.on_raw(format(Decimal(repr(values[0])), "f") + "\n")
