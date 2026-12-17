@@ -159,7 +159,7 @@ def navigate(page, tab, attempts, worker, timeout=10000):
         attempt["elapsed_s"] = time.monotonic() - started
         attempt["after"] = navigation_state(page)
         if sys.exc_info()[0]:
-            print(json.dumps({"navigation_failure":attempt},ensure_ascii=False),flush=True)
+            print(json.dumps({"navigation_failure":attempt},ensure_ascii=True),flush=True)
 
 
 def wait_navigation(page, tab, timeout=10000):
