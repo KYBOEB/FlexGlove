@@ -57,6 +57,9 @@ jobs:
       - name: 3D gesture preview, cancellation, retraining and restart
         timeout-minutes: 5
         run: python ../tools/qa_gesture_preview.py
+      - name: Training failure diagnostics and database cleanup negative control
+        timeout-minutes: 1
+        run: python ../tools/qa_training_attempts.py --failure-control
       - name: Training attempt races, cancellation and saved references
         timeout-minutes: 3
         run: python ../tools/qa_training_attempts.py

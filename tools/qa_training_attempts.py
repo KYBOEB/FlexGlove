@@ -5,12 +5,14 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import traceback
 
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
-from qa_laptop_layout import THROTTLE
+from qa_laptop_layout import THROTTLE, snapshot
 
 OUT = preview.ROOT / "docs/analysis/img/review-regressions"
+FAILURE_CONTROL = 'QA: primary failure cleanup control'
 
 
 def instrument_dialog(route):
@@ -28,6 +30,7 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser()
     parser.add_argument("--browser")
+    parser.add_argument("--failure-control", action="store_true")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     errors, checks, requests, snapshots, timing = [], [], [], [], []
@@ -113,6 +116,8 @@ def main():
             page.goto(preview.URL + "/#gestures")
             page.wait_for_function("window.__qaDialog && document.querySelector('#calStatus').textContent.includes('известные')")
             page.wait_for_function("!document.querySelector('#sideImu').textContent.includes('держите')")
+            if args.failure_control:
+                raise RuntimeError(FAILURE_CONTROL)
 
             def open_dialog(pose):
                 preview.mock(page, pose)
@@ -269,19 +274,48 @@ def main():
             assert not errors, errors
             checks.append("saved_ids_and_references_survive_restart")
         finally:
-            if sys.exc_info()[0] and 'page' in locals():
-                page.screenshot(path=str(OUT / "failure.png"), full_page=True)
-            (OUT / "attempts.json").write_text(json.dumps({"checks": checks, "page_errors": errors,
-                "requests": requests, "timing":timing,
-                "server_state":preview.state(page)["gesture_system"] if 'page' in locals() else None,
-                "dialog": page.evaluate("window.__qaDialog?.()") if 'page' in locals() else None},
-                ensure_ascii=False, indent=2), encoding="utf-8")
-            if browser:
-                browser.close()
-            server.terminate()
-            server.wait(timeout=10)
+            primary_error = sys.exc_info()[1]
+            report = {"checks":checks,"page_errors":errors,"requests":requests,"timing":timing,
+                      "exception":traceback.format_exc() if primary_error else None,
+                      "diagnostic_errors":[],"gate":{"mode":gate['mode'],"hold_ws":gate['hold_ws'],
+                          "pending":gate['pending'] is not None}}
+            report_path = OUT / ('attempts-cleanup-control.json' if args.failure_control else 'attempts.json')
+            try:
+                # Сначала исходная ошибка: скриншот или браузерная диагностика
+                # не должны скрывать причину отказа и пропускать закрытие БД.
+                report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+                if 'page' in locals():
+                    for key, read in [('server_state',lambda:preview.state(page)['gesture_system']),
+                                      ('dialog',lambda:page.evaluate('window.__qaDialog?.()'))]:
+                        try:
+                            report[key] = read()
+                        except Exception as exc:
+                            if not primary_error: raise
+                            report['diagnostic_errors'].append(f'{key}: {type(exc).__name__}: {exc}')
+                    if primary_error:
+                        try:
+                            if args.failure_control:
+                                raise RuntimeError('QA: screenshot failure control')
+                            snapshot(page,OUT/'failure.png')
+                        except Exception as exc:
+                            report['diagnostic_errors'].append(f'screenshot: {type(exc).__name__}: {exc}')
+                report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+            finally:
+                try:
+                    if browser: browser.close()
+                finally:
+                    if server.poll() is None: server.terminate()
+                    server.wait(timeout=10)
     print(json.dumps(checks, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as exc:
+        if '--failure-control' not in sys.argv or str(exc) != FAILURE_CONTROL: raise
+        report=json.loads((OUT/'attempts-cleanup-control.json').read_text(encoding='utf-8'))
+        assert FAILURE_CONTROL in report['exception']
+        assert any('QA: screenshot failure control' in error for error in report['diagnostic_errors'])
+        # Выход из TemporaryDirectory уже удалил БД: сервер не держит её открытой.
+        print('Primary failure preserved; screenshot failure retained; server/database cleanup passed',flush=True)
