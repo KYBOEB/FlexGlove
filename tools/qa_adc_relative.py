@@ -217,6 +217,11 @@ def main():
                 page.locator('#recordCancel').click()
             assert zoom(worker,1)==1
             checks.append('1280x720 real browser zoom 100/125/150%, scrollable dialog, no horizontal overflow')
+            # В CI личного CSV нет. После проверки совместимости и отменённых
+            # диалогов явно возвращаемся в изолированный просмотр перед
+            # проверкой запретов. Открытый диалог сам по себе источник не меняет.
+            select(page,fixture,'middle:3','ms',('2','1'))
+            open_selected(page)
             if args.csv:
                 digest=hashlib.sha256(args.csv.read_bytes()).hexdigest()
                 with args.csv.open(encoding='utf-8-sig',newline='') as f:
