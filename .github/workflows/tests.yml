@@ -89,6 +89,9 @@ jobs:
       - name: Six sensor layout and real browser zoom
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke --joints
+      - name: CSV confirmed effects and collapsible hand panel at real browser zoom
+        timeout-minutes: 5
+        run: python ../tools/qa_demo_video.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -101,6 +104,7 @@ jobs:
             docs/analysis/img/review-regressions/recording-viewer/
             docs/analysis/img/review-regressions/recording-selection/
             docs/analysis/img/review-regressions/adc-relative/
+            docs/analysis/img/review-regressions/demo-video/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

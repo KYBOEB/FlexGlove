@@ -281,6 +281,9 @@ def test_effect_cursor_and_chart_ranges_in_node():
       assert.equal(c.accept(state(5)),null);
       assert.equal(c.accept(state(6)).sequence,6);
       assert.equal(c.accept(state(6)),null);
+      assert.equal(c.accept(state(4)),null); // запоздалый снимок не откатывает курсор
+      assert.equal(c.accept(state(0)),null); // снимок без события тоже
+      assert.equal(c.accept(state(6)),null);
       c.reset(); assert.equal(c.accept(state(7)),null); // переподключение WS
       assert.equal(c.accept(state(7,'B')),null); // перезапуск сервера
       assert.equal(c.accept(state(7,'B',false)),null);
@@ -297,6 +300,16 @@ def test_effect_cursor_and_chart_ranges_in_node():
       fx.update({...frame(20),effects_enabled:false});
       fx.update(frame(20)); assert.equal(fx.particles.size,0); // включение не повторяет событие
       fx.motion.matches=true;fx.update(frame(21));assert.equal(fx.particles.size,0);
+      fx.motion.matches=false;
+      let previewSequence=30;
+      for (const mode of ['reference_view','relative_view']) {
+        const s=frame(++previewSequence);s.source[mode]=true;
+        fx.update(s);assert.equal(fx.particles.size,0);
+        delete s.source[mode];fx.update(s);assert.equal(fx.particles.size,0);
+      }
+      const none=frame(40);none.gesture_system.triggered.effect='none';
+      fx.update(none);assert.equal(fx.particles.size,0);
+      fx.update(frame(40));assert.equal(fx.particles.size,0); // назначение не повторяет эпизод
       vm.runInThisContext(fs.readFileSync(process.argv[1]+'/chart.js','utf8'));
       const h=Object.create(window.LaneChart.prototype);
       h.cal=[{open:200,fist:900},{open:500,fist:1100},{open:1000,fist:1800},

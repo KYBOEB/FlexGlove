@@ -90,6 +90,27 @@ def test_player_error_does_not_block_next_job(tmp_path):
     assert p.snapshot()["results"][0]["status"] == "finished"
 
 
+def test_confirmed_effect_survives_audio_device_error_without_rearming(tmp_path):
+    e, clock = engine(tmp_path)
+    try:
+        gesture_id = train(e, clock, "Сердечки", [.8, .1])
+        e.edit_gesture(gesture_id, audio="a.mp3", assign_audio=True, effect="attention")
+        e.audio.driver.fail = True
+        run(e, clock, [.1, .1], 1)
+        run(e, clock, [.8, .1], 2)
+        event = e.snapshot()["gesture_system"]["triggered"].copy()
+        assert event["effect"] == "attention" and event["sequence"] == 1
+        assert e.audio.process_next()
+        assert e.audio.snapshot()["results"][0]["status"] == "error"
+        assert e.snapshot()["gesture_system"]["triggered"] == event
+        run(e, clock, [.8, .1], 3)
+        assert e.gestures.sequence == 1 and not e.audio.pending
+        assert sum(r["status"] == "queued" for r in e.audio.snapshot()["results"]) == 1
+    finally:
+        e.audio.close()
+        e.storage.close()
+
+
 def test_file_removed_after_enqueue(tmp_path):
     p = player(tmp_path)
     p.enqueue("A", "a.mp3")

@@ -34,6 +34,8 @@
   <!-- ================= РУКА (главный экран, D-26) ================= -->
   <section id="tab-hand" class="page hand-page">
     <div class="stage">
+      <button id="handPanelToggle" class="ghost hand-panel-toggle" aria-controls="handPanel" aria-expanded="true"
+              aria-label="Свернуть правую панель" title="Свернуть правую панель">›</button>
       <div class="hand3d" id="hand3d" hidden></div>
       <div class="hand-wrap stage-2d" id="hand2d"><svg id="handMain" class="hand"></svg></div>
       <div class="stage-banners">
@@ -55,7 +57,7 @@
       </div>
     </div>
 
-    <aside class="side">
+    <aside class="side" id="handPanel" aria-label="Состояние руки и воспроизведение">
       <div class="side-block">
         <div class="side-row"><span class="dot" id="sideDot"></span><b id="sideSrc">Не подключено</b></div>
         <div class="small cal-status warn" id="sideErrors" role="status" hidden></div>
@@ -86,9 +88,9 @@
         <div class="row between"><h2>Жесты</h2><button id="createGesture">Создать жест</button></div>
         <p class="hint">Обучите три позы на своей перчатке. Измеряется сгиб указательного и среднего; разведение и остальные пальцы не измеряются.</p>
         <div class="row" id="suggestedGestures">
-          <button class="ghost small" data-pose="attention">Внимание · указательный прямой, средний согнут 👆 💡</button>
-          <button class="ghost small" data-pose="talk">Говорим · оба прямые ✌️ 💬</button>
-          <button class="ghost small" data-pose="together">Вместе · оба согнуты ✊ ✨</button>
+          <button class="ghost small" data-pose="attention">Внимание · указательный прямой, средний согнут · Сердечки ❤️ 💖</button>
+          <button class="ghost small" data-pose="talk">Говорим · оба прямые · Звёздочки ⭐ ✨</button>
+          <button class="ghost small" data-pose="together">Вместе · оба согнуты · Улыбки 🙂 😊</button>
         </div>
         <label><input type="checkbox" id="effectsEnabled" checked> Эффекты распознанных жестов</label>
         <div id="trainingStatus" role="status"></div>

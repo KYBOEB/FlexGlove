@@ -156,8 +156,18 @@ select, input, textarea { max-width: 100%; }
 
 /* ---------- главный экран «Рука» (этап 4б): 3D-рука ≈ 72 % ширины на всю высоту + узкая панель ---------- */
 body.on-hand main { padding: 0; max-width: none; }
-.hand-page { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 380px);
-  height: calc(100dvh - var(--topbar-h, 57px)); min-height: 360px; }
+.hand-page { --panel-width: clamp(300px, 27vw, 380px);
+  display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width);
+  height: calc(100dvh - var(--topbar-h, 57px)); min-height: 360px;
+  overflow: hidden; transition: grid-template-columns .28s ease; }
+.hand-page.panel-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
+.hand-page > .side { width: var(--panel-width); box-sizing: border-box;
+  transition: transform .28s ease, visibility 0s; }
+.hand-page.panel-collapsed > .side { transform: translateX(100%); visibility: hidden;
+  pointer-events: none; transition: transform .28s ease, visibility 0s .28s; }
+.hand-panel-toggle { position: absolute; top: 12px; right: 12px; z-index: 3;
+  width: 36px; height: 36px; padding: 0; font-size: 26px; line-height: 1;
+  background: var(--card); border: 1px solid var(--line); }
 .stage { position: relative; overflow: hidden;
   background: radial-gradient(ellipse at 50% 38%, #f7f7f8 0%, #e9eaec 55%, #d9dbde 100%); }
 .hand3d { position: absolute; inset: 0; }
@@ -165,7 +175,7 @@ body.on-hand main { padding: 0; max-width: none; }
 .hand3d canvas:active { cursor: grabbing; }
 .stage-2d { position: absolute; inset: 40px; display: grid; place-items: center; }
 .stage-2d svg { height: 100%; max-height: 640px; width: 100%; max-width: 100%; }
-.stage-banners { position: absolute; top: 16px; left: 16px; right: 16px; display: grid; gap: 8px; pointer-events: none; }
+.stage-banners { position: absolute; top: 16px; left: 16px; right: 60px; display: grid; gap: 8px; pointer-events: none; }
 .stage-banners .banner { pointer-events: auto; margin: 0; max-width: 640px; }
 .demo-bar { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
   background: #ffffffd9; backdrop-filter: blur(6px); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; font-size: 13px; }
@@ -234,9 +244,14 @@ body.on-hand main { padding: 0; max-width: none; }
 .advanced h3 { margin: 0; font-size: 15px; }
 
 @media (max-width: 900px) {
-  .hand-page { grid-template-columns: 1fr; height: auto; }
+  .hand-page, .hand-page.panel-collapsed { grid-template-columns: 1fr; height: auto; }
   .stage { height: max(70dvh, 420px); }
   .side { border-left: none; border-top: 1px solid var(--line); }
+  .hand-page > .side { width: auto; }
+  .hand-page.panel-collapsed > .side { height: 0; padding-block: 0; border: 0; overflow: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hand-page, .hand-page > .side, .hand-page.panel-collapsed > .side { transition: none; }
 }
 
 /* Контекстные действия и одна шкала отступов. */
@@ -281,12 +296,12 @@ body.on-hand main { padding: 0; max-width: none; }
 #fingerMap .fm-row { grid-template-columns: minmax(100px, .7fr) minmax(0, 1.8fr); }
 #fingerMap select, #poseVersion { min-width: 0; max-width: 100%; }
 #gestureEffects { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 18; }
-.emoji-particle { position: absolute; bottom: -50px; font-size: 34px; pointer-events: none;
-  animation: gesture-rise 1.5s ease-out forwards; }
+.emoji-particle { position: absolute; bottom: -60px; font-size: 34px; line-height: 1;
+  pointer-events: none; animation: gesture-rise 2.4s ease-out forwards; }
 @keyframes gesture-rise {
   from { transform: translate(0, 0); opacity: 0; }
-  15% { opacity: 1; }
-  to { transform: translate(var(--drift), -75dvh); opacity: 0; }
+  10%, 65% { opacity: 1; }
+  to { transform: translate(var(--drift), calc(-100dvh - 80px)); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .emoji-particle { display: none; animation: none; } }
 
