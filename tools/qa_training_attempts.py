@@ -7,12 +7,47 @@ import tempfile
 import time
 import traceback
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 import qa_gesture_preview as preview
 from qa_laptop_layout import THROTTLE, snapshot
 
 OUT = preview.ROOT / "docs/analysis/img/review-regressions"
 FAILURE_CONTROL = 'QA: primary failure cleanup control'
+
+
+def close_dialog(page, timeout=10000):
+    deadline=time.monotonic()+timeout/1000
+    # Миниатюра загружается после результата REST/WS и меняет высоту диалога.
+    # Не измеряем кнопку до фактической готовности сохранённого изображения.
+    page.wait_for_function("""() => {
+      if(!window.__qaDialog?.()?.saved)return true;
+      const image=document.querySelector('#gestureSaved');
+      return !image.hidden && image.complete && image.naturalWidth===320;
+    }""",polling=50,timeout=timeout)
+    point=page.evaluate("""() => {
+      const buttons=document.querySelectorAll('#gestureClose');
+      if(buttons.length!==1)throw Error('Expected one gesture close button');
+      const button=buttons[0],r=button.getBoundingClientRect(),style=getComputedStyle(button);
+      const x=r.x+r.width/2,y=r.y+r.height/2;
+      const reachable=r.width>0 && r.height>0 && !button.disabled && style.visibility==='visible'
+        && x>=0 && y>=0 && x<innerWidth && y<innerHeight
+        && document.elementFromPoint(x,y)?.closest('button')===button;
+      if(reachable) {
+        window.__qaCloseProbe=null;
+        button.addEventListener('click',event=>{
+          window.__qaCloseProbe={isTrusted:event.isTrusted,button:event.currentTarget.id};
+        },{once:true,capture:true});
+      }
+      window.__qaClosePoint={x,y,reachable};
+      return window.__qaClosePoint;
+    }""")
+    assert point['reachable'], point
+    page.mouse.click(point['x'],point['y'])
+    remaining=(deadline-time.monotonic())*1000
+    if remaining<=0:raise PlaywrightTimeout('Close dialog exceeded its original deadline')
+    page.wait_for_function("document.querySelector('#gestureDialog').hidden",polling=50,timeout=remaining)
+    assert page.evaluate("window.__qaCloseProbe?.isTrusted && window.__qaCloseProbe.button==='gestureClose'")
+    return point
 
 
 def instrument_dialog(route):
@@ -21,6 +56,14 @@ def instrument_dialog(route):
       window.__qaDialog=()=>gestureDialog && ({id:gestureDialog.id,started:gestureDialog.started,
         saved:gestureDialog.saved,attemptId:gestureDialog.attemptId,closing:gestureDialog.closing});
       // ---------------- мастер калибровки""")
+    thumbnail='thumbnails.set(key, renderer ? await renderer.snapshot(t) : null);'
+    assert source.count(thumbnail)==1, 'Thumbnail delivery control no longer matches the implementation'
+    source=source.replace(thumbnail,"""if(window.__qaHoldThumbnail) {
+          window.__qaThumbnailPending=true;
+          await new Promise(resolve=>{window.__qaReleaseThumbnail=resolve;});
+          window.__qaThumbnailPending=false;
+        }
+        """+thumbnail)
     route.fulfill(response=response, body=source)
 
 
@@ -157,6 +200,7 @@ def main():
                 return template
 
             poses = [[.1, .2, .3, .4, .5], [.8, .7, .6, .5, .4], [.2, .4, .6, .8, 1]]
+            page.evaluate('window.__qaHoldThumbnail=true')
             open_dialog(poses[0])
             a = preview.train_until_saved(page, poses[0])
             page.wait_for_timeout(100)
@@ -165,8 +209,32 @@ def main():
                                 s["gesture_system"]["training"]["attempt_id"] == a_attempt)
             old_result = next(s for s in reversed(snapshots) if s["gesture_system"]["training_result"] and
                               s["gesture_system"]["training_result"]["attempt_id"] == a_attempt)
-            page.locator("#gestureClose").click()
+            assert page.evaluate('window.__qaThumbnailPending===true')
+            stale_point=page.evaluate("""() => {
+              const r=document.querySelector('#gestureClose').getBoundingClientRect();
+              document.addEventListener('click',e=>{
+                window.__qaStaleCloseEvent={isTrusted:e.isTrusted,button:e.target.closest('button')?.id};
+              },{once:true,capture:true});
+              return {x:r.x+r.width/2,y:r.y+r.height/2};
+            }""")
+            page.evaluate('window.__qaHoldThumbnail=false;window.__qaReleaseThumbnail()')
+            page.wait_for_function("""() => {
+              const image=document.querySelector('#gestureSaved');
+              return !image.hidden && image.complete && image.naturalWidth===320;
+            }""",polling=50)
+            ready_point=page.evaluate("""() => {
+              const r=document.querySelector('#gestureClose').getBoundingClientRect();
+              return {x:r.x+r.width/2,y:r.y+r.height/2};
+            }""")
+            assert ready_point['y']-stale_point['y']>80,(stale_point,ready_point)
+            page.mouse.click(**stale_point)
+            assert page.evaluate("window.__qaStaleCloseEvent?.isTrusted && window.__qaStaleCloseEvent.button!=='gestureClose'")
+            assert page.evaluate("!document.querySelector('#gestureDialog').hidden")
+            timing.append({'case':'stale_close_coordinates_after_thumbnail','before':stale_point,'after':ready_point})
+            checks.append('stale_close_coordinates_miss_after_actual_thumbnail_delivery')
+            close_dialog(page)
 
+            page.evaluate('window.__qaHoldThumbnail=true')
             open_dialog(poses[1])
             gate.update(mode="before", hold_ws=True)
             b_attempt = click_train()
@@ -181,7 +249,14 @@ def main():
             b = saved(b_attempt, poses[1])
             assert b["id"] != a["id"]
             checks.append("delayed_post_and_old_ws_training_and_result_same_name")
-            page.locator("#gestureClose").click()
+            assert page.evaluate('window.__qaThumbnailPending===true')
+            close_started=time.monotonic()
+            page.evaluate('setTimeout(()=>{window.__qaHoldThumbnail=false;window.__qaReleaseThumbnail();},300)')
+            point=close_dialog(page)
+            elapsed=time.monotonic()-close_started
+            assert elapsed>=.2
+            timing.append({'case':'close_waits_for_actual_thumbnail','elapsed_s':elapsed,'click':point})
+            checks.append('close_waits_for_actual_saved_thumbnail_before_trusted_click')
 
             open_dialog(poses[2])
             gate.update(mode="after", hold_ws=True)
@@ -199,7 +274,7 @@ def main():
             assert len({t["id"] for t in (a, b, c)}) == 3
             checks.append("rest_result_before_delayed_ws_three_distinct_references")
             page.screenshot(path=str(OUT / "three-attempts.png"), full_page=True)
-            page.locator("#gestureClose").click()
+            close_dialog(page)
 
             # Тот же id эталона и то же имя: старая попытка всё равно чужая.
             preview.mock(page, [.5] * 5)
@@ -212,14 +287,14 @@ def main():
             gate["hold_ws"] = False
             release()
             a = saved(retrain, [.5] * 5, a["id"])
-            page.locator("#gestureClose").click()
+            close_dialog(page)
             checks.append("same_template_retraining_has_new_attempt")
 
             open_dialog([.3] * 5)
             gate["mode"] = "before"
             cancelled = click_train()
             with page.expect_response(lambda r: r.url.endswith('/api/gestures/cancel')):
-                page.locator("#gestureClose").click()
+                close_dialog(page)
             page.locator("#gestureDialog").wait_for(state="hidden")
             # Новый диалог уже открыт, когда возвращается ошибка прежнего POST.
             page.locator("#createGesture").click()
@@ -228,7 +303,7 @@ def main():
             assert late.value.status == 409 and late.value.json()["attempt_id"] == cancelled
             assert not page.evaluate("window.__qaDialog().started || window.__qaDialog().saved")
             assert page.locator("#gestureDialogStatus").inner_text() == ""
-            page.locator("#gestureClose").click()
+            close_dialog(page)
             gs = preview.state(page)["gesture_system"]
             assert gs["training"] is None and len(gs["templates"]) == 3
             checks.append("cancel_precedes_delayed_post_and_prevents_late_start")
@@ -261,8 +336,38 @@ def main():
             page.wait_for_function("document.querySelector('#gestureDialogStatus').textContent==='QA: ошибка старта'")
             assert page.locator("#gestureTrain").is_enabled()
             assert not page.evaluate("window.__qaDialog().saved")
-            page.locator("#gestureClose").click()
+            close_dialog(page)
             checks.append("start_error_does_not_save_or_lock_dialog")
+
+            # Контроль: реальный клик не обходит перекрытие или сломанный
+            # обработчик. Настоящие отмена/сохранение выше проверяются отдельно.
+            open_dialog([.3]*5)
+            page.evaluate("""() => {
+              const r=document.querySelector('#gestureClose').getBoundingClientRect();
+              const blocker=document.createElement('div');blocker.id='qaCloseBlocker';
+              Object.assign(blocker.style,{position:'fixed',left:r.x+'px',top:r.y+'px',
+                width:r.width+'px',height:r.height+'px',zIndex:99999,background:'white'});
+              document.body.append(blocker);
+            }""")
+            try:
+                try: close_dialog(page,timeout=700)
+                except AssertionError: pass
+                else: raise AssertionError('Close control accepted an obstructed button')
+                assert page.evaluate("!document.querySelector('#gestureDialog').hidden")
+            finally:
+                page.evaluate("document.querySelector('#qaCloseBlocker').remove()")
+            checks.append('obstructed_close_button_still_fails')
+            page.evaluate("""() => document.querySelector('#gestureClose').addEventListener('click',event=>{
+              window.__qaBlockedCloseTrusted=event.isTrusted;
+              event.stopImmediatePropagation();
+            },{once:true,capture:true})""")
+            try: close_dialog(page,timeout=700)
+            except PlaywrightTimeout: pass
+            else: raise AssertionError('Close control accepted a broken close handler')
+            assert page.evaluate('window.__qaBlockedCloseTrusted===true')
+            assert page.evaluate("!document.querySelector('#gestureDialog').hidden")
+            checks.append('broken_close_handler_still_fails_after_trusted_click')
+            close_dialog(page)
 
             before_restart = preview.state(page)["gesture_system"]["templates"]
             server.terminate()
@@ -286,7 +391,8 @@ def main():
                 report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                 if 'page' in locals():
                     for key, read in [('server_state',lambda:preview.state(page)['gesture_system']),
-                                      ('dialog',lambda:page.evaluate('window.__qaDialog?.()'))]:
+                                      ('dialog',lambda:page.evaluate('window.__qaDialog?.()')),
+                                      ('close_input',lambda:page.evaluate('({point:window.__qaClosePoint,probe:window.__qaCloseProbe,thumbnailPending:window.__qaThumbnailPending})'))]:
                         try:
                             report[key] = read()
                         except Exception as exc:
