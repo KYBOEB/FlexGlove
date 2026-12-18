@@ -137,7 +137,10 @@ def main():
             page.wait_for_function("document.querySelectorAll('.emoji-particle').length===6")
             page.wait_for_timeout(400)
             page.screenshot(path=str(OUT / "confirmed-effect.png"))
-            page.wait_for_timeout(1600)
+            # Анимация длится 2,4 с, резервное удаление — 2,6 с. Проверяем
+            # фактическую очистку с верхней границей, а не прежнюю задержку 1,6 с.
+            page.wait_for_function("document.querySelectorAll('.emoji-particle').length===0",
+                                   polling=50, timeout=3000)
             assert page.locator(".emoji-particle").count() == 0
             assert page.evaluate("document.documentElement.scrollWidth===document.documentElement.clientWidth")
             # Выключение и reduced-motion не должны создавать анимацию, даже на новом событии.
