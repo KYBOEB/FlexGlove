@@ -213,9 +213,10 @@ def main():
                         print('Negative control: hidden overlay rejected after real panel click',flush=True)
                         return
                     assert not args.negative_control, 'Negative control accepted hidden particles'
-                    page.screenshot(path=str(OUT / f'csv-{effect}-closed.png'))
-                    # До следующего эпизода не делаем тяжёлый обход glTF.
-                    # Полная геометрия обеих панелей проверяется матрицей ниже.
+                    # До следующего эпизода не снимаем PNG и не обходим glTF:
+                    # GPU readback задерживает Python и следующий эпизод тоже.
+                    # Во время вылета пишется непрерывное видео и реальные кадры
+                    # видимости; снимки обеих панелей делает матрица ниже.
                     page.locator('#handPanelToggle').click()
                     page.wait_for_function("document.querySelector('#handPanelToggle').getAttribute('aria-expanded')==='true'",
                                            polling=50)
