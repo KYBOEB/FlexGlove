@@ -19,6 +19,7 @@
   const EFFECT_NAMES = {none: "Без эффекта", attention: "👆 💡", talk: "✌️ 💬", together: "✊ ✨"};
   const effectOptions = selected => Object.entries(EFFECT_NAMES).map(([v, title]) => `<option value="${v}" ${v === (selected || "none") ? "selected" : ""}>${title}</option>`).join("");
   const isJoint = () => S?.pose_version === "joints-v1";
+  const isRecordPreview = src => !!(src?.reference_view || src?.relative_view);
   const channelName = i => isJoint() ? (S.joint_map[i] ? `${fname(S.joint_map[i].finger)} · сустав ${S.joint_map[i].joint}` : "Не используется") : fname(S.finger_map[i] || "Не используется");
   function liveJoints(chans) {
     const joints = {};
@@ -140,12 +141,12 @@
 
     // рука
     const bends = bendsByFinger(chans.map((c) => (c.stale ? null : c.bend)), map);
-    const ref = src.reference_view && src.recording_view;
+    const ref = isRecordPreview(src) && src.recording_view;
     const joints = ref ? {[ref.finger]: {[ref.joint]: ref.bend}} : isJoint() ? liveJoints(chans) : undefined;
     if (joints) { handMain.setJoints(joints, S.hand); handSettings.setJoints(joints, S.hand); }
     else { handMain.set(bends); handSettings.set(bends); }
     const ori = S.orientation;
-    const pose = {q: !ref && ori && !ori.stale ? ori.q_world : null, bends, joints, immediate: !!ref,
+    const pose = {q: !ref && ori && !ori.stale ? ori.q_world : null, bends, joints, immediate: !!ref, preserveRest: !!src.relative_view,
       sensed: new Set(joints ? Object.keys(joints) : map.slice(0, n).filter((f, i) => f && !chans[i]?.stale)), hand: S.hand};
     if (hand3d) hand3d.setTarget(pose);
     renderPlayback(src, pose);
@@ -170,7 +171,7 @@
         if (ref.time < (chart.buf.at(-1)?.t ?? -1)) chart.clear();
         lastRecordSample = sampleKey;
         chart.labels = ["АЦП из записи"]; chart.cal = [];
-        chart.push(ref.time, [ref.adc], [ref.adc], [null]);
+        chart.push(ref.time, [ref.adc], [ref.adc], [src.relative_view ? ref.bend : null]);
       }
     } else if (S.mode !== "none" && !src.playback?.paused) {
       chart.labels = chans.map((_, i) => {
@@ -256,6 +257,7 @@
     const calibrated = measured.length > 0 && measured.every(c => c?.mode === "calibrated");
     let main = "Покажите жест";
     if (S.source.reference_view) main = "Угол Kinovea из записи";
+    else if (S.source.relative_view) main = "По АЦП · относительное движение";
     else if (S.source.playback?.paused) main = "Запись на паузе";
     else if (!connected) main = "Подключите источник";
     else if (!fresh) main = "Нет свежих данных";
@@ -335,11 +337,11 @@
     const r = S.recording;
     const btn = $("#recBtn");
     btn.textContent = r.active ? "Остановить запись" : "Начать запись";
-    btn.disabled = $("#protoBtn").disabled = !!S.source.reference_view;
+    btn.disabled = $("#protoBtn").disabled = isRecordPreview(S.source);
     btn.classList.toggle("rec-on", r.active);
     $("#recStatus").textContent = r.active ? `${r.file} · строк: ${r.rows}` : (r.file ? `последняя: ${r.file}` : "");
     const calOk = S.mode === "values" && S.source?.kind !== "mock";
-    $("#calReset").disabled = S.source?.kind === "mock" || !!S.source.reference_view;
+    $("#calReset").disabled = S.source?.kind === "mock" || isRecordPreview(S.source);
     $("#calWizardBtn").disabled = !calOk;
     const cs = calibrationStatus(S.channels || []);
     $("#calStatus").textContent = S.source?.kind === "mock" || calOk ? cs.text : "нужен поток значений АЦП";
@@ -400,7 +402,7 @@
 
   function renderGestures() {
     const gs = S.gesture_system || {}, templates = gs.templates || [];
-    const reference = !!S.source.reference_view;
+    const reference = isRecordPreview(S.source);
     $("#audioFolder").textContent = `Папка MP3: ${audioFolder || "audio рядом с FlexGlove.pyw"}`;
     const tr = gs.training, result = gs.training_result;
     $("#trainingStatus").textContent = tr ? `Обучение «${tr.name}»: ${Math.round(tr.progress * 100)} %. Не двигайтесь`
@@ -422,7 +424,7 @@
           <span class="small">${t.audio_available ? "MP3 доступен" : t.audio ? "Файл MP3 отсутствует в папке" : "Аудио не назначено"}</span>
           <div class="row"><button class="ghost small" data-gesture-action="rename">Переименовать</button>
           <button class="ghost small" data-gesture-action="retrain" ${t.context.profile !== gs.profile ? 'disabled title="Переключите источник на тот, с которым обучали жест"' : ""}>Обучить заново</button>
-          <button class="ghost small" data-gesture-action="test" ${reference ? 'disabled title="В эталонном просмотре аудио отключено"' : ""}>Проверить аудио</button>
+          <button class="ghost small" data-gesture-action="test" ${reference ? 'disabled title="В просмотре записи аудио отключено"' : ""}>Проверить аудио</button>
           <button class="ghost small" data-gesture-action="delete">Удалить</button></div></div>`;
       }).join("") : `<p class="muted">Жестов пока нет. Покажите позу и нажмите «Создать жест».</p>`;
     }
@@ -996,9 +998,17 @@
     try { await api("/api/connect", { method: "POST", body: { kind: "replay", recording: name } }); chart.clear(); toast(`Воспроизведение: ${name}`); }
     catch (err) { toast(err.message, true); }
   });
-  $("#chartPause").addEventListener("click", (e) => { chart.paused = !chart.paused; e.target.textContent = chart.paused ? "Продолжить график" : "Пауза графика"; });
+  $("#chartPause").addEventListener("click", async (e) => {
+    if (isRecordPreview(S?.source)) {
+      try { await api("/api/replay/control", {method:"POST", body:{action:S.source.playback?.paused ? "resume" : "pause"}}); }
+      catch (err) { toast(err.message, true); }
+      return;
+    }
+    chart.paused = !chart.paused; e.target.textContent = chart.paused ? "Продолжить график" : "Пауза графика";
+  });
 
   let recordContext = null, recordSelection = null, recordDescription = null, recordRevision = 0;
+  let recordRangeRevision = 0;
   const recordClientId = globalThis.crypto?.randomUUID?.() || `record-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const currentRecordSelection = selection => selection === recordSelection && $("#recordDialog").open;
   function invalidateRecordSelection() {
@@ -1023,6 +1033,9 @@
     $("#recordFileName").textContent = file.name;
     for (const id of ["recordSheet", "recordTime", "recordAdc", "recordAngle"]) $("#"+id).replaceChildren();
     $("#recordUnit").value = "";
+    $("#recordRange").hidden = true;
+    $("#recordExtent").textContent = "";
+    $("#recordDirection").value = "increasing";
     $("#recordJoint").innerHTML = '<option value="">Выберите сустав вручную</option>' +
       ["thumb", "index", "middle", "ring", "pinky"].flatMap(f => [1, 2, 3].map(j => `<option value="${f}:${j}">${fname(f)} · ${f === "thumb" ? ["CMC", "MCP", "IP"][j-1] : ["MCP", "PIP", "DIP"][j-1]} (${j})</option>`)).join("");
     if (!$("#recordDialog").open) $("#recordDialog").showModal();
@@ -1065,12 +1078,44 @@
   function syncRecordMode() {
     const mode = $("#recordMode").value;
     for (const id of ["recordTime", "recordUnit", "recordAdc", "recordAngle", "recordFirstRow"]) $("#"+id).disabled = mode === "legacy";
-    $("#recordJoint").disabled = mode !== "reference";
+    $("#recordJoint").disabled = !["reference", "relative"].includes(mode);
+    $("#recordAngle").disabled = mode === "legacy" || mode === "relative";
+    $("#recordRange").hidden = mode !== "relative";
     $("#recordModeHint").textContent = mode === "legacy"
       ? "Прежний CSV: время — первый столбец в секундах, остальные — каналы АЦП (кроме известных полей IMU). Выбор столбцов ниже не применяется. Если в файле есть угол или вспомогательные данные, выберите другой режим."
       : mode === "reference" ? "Движение только выбранного сустава по эталонному углу. АЦП показывается отдельно."
+      : mode === "relative" ? "Приблизительное движение по диапазону сигнала: границы не означают измеренные положения прямого пальца и кулака. Углы модели не являются измеренными физическими углами. Обучение, распознавание, аудио и эффекты отключены. Диапазон просмотра не сохраняется в калибровку перчатки."
       : "В конвейер поступает только выбранный АЦП как S1; применяются прежние сохранённые назначения и калибровка. Угол показывается отдельно и не двигает руку.";
+    refreshRecordRange();
   }
+  function recordMapping() {
+    return {token:recordDescription?.token, mode:$("#recordMode").value,
+      time_column:+$("#recordTime").value, adc_column:+$("#recordAdc").value,
+      time_unit:$("#recordUnit").value, first_row:+$("#recordFirstRow").value};
+  }
+  async function refreshRecordRange() {
+    const revision = ++recordRangeRevision, selection = recordSelection;
+    if ($("#recordMode").value !== "relative") {
+      if (selection && !selection.opening) $("#recordOpen").disabled = !recordDescription;
+      return;
+    }
+    $("#recordMin").value = $("#recordMax").value = "";
+    $("#recordOpen").disabled = true;
+    if (!recordDescription) return;
+    $("#recordExtent").textContent = "Вычисление диапазона…";
+    try {
+      const extent = await api("/api/recording/range", {method:"POST", body:recordMapping()});
+      if (revision !== recordRangeRevision || !currentRecordSelection(selection)) return;
+      $("#recordExtent").textContent = `Вычислено по записи: минимум АЦП ${extent.min}, максимум АЦП ${extent.max}. ` +
+        (extent.message || "Для просмотра нужен диапазон не менее 15 единиц АЦП.");
+      $("#recordMin").value = extent.min; $("#recordMax").value = extent.max;
+      $("#recordOpen").disabled = !extent.valid || !!selection.opening;
+    } catch (e) {
+      if (revision !== recordRangeRevision || !currentRecordSelection(selection)) return;
+      $("#recordExtent").textContent = e.message;
+    }
+  }
+  for (const id of ["recordTime", "recordUnit", "recordAdc", "recordFirstRow"]) $("#"+id).addEventListener("change", refreshRecordRange);
   $("#recordMode").addEventListener("change", syncRecordMode);
   $("#recordSheet").addEventListener("change", e => {
     if (recordContext) inspectFile(recordContext, e.target.value);
@@ -1093,17 +1138,21 @@
         await api("/api/connect", {method:"POST", body:{kind:"replay", text, name:selection.context.file.name}});
       } else {
         const [finger, joint] = $("#recordJoint").value.split(":");
-        if (mode === "reference" && !joint) throw new Error("Выберите сустав записи вручную");
+        if (["reference", "relative"].includes(mode) && !joint) throw new Error("Выберите сустав записи вручную");
+        if (mode === "relative" && ($("#recordMin").value === "" || $("#recordMax").value === "")) throw new Error("Задайте границы диапазона просмотра");
         await api("/api/recording/open", {method:"POST", body:{token:description.token,
           mode, time_column:+$("#recordTime").value, adc_column:+$("#recordAdc").value,
-          angle_column:$("#recordAngle").value === "" ? null : +$("#recordAngle").value,
+          angle_column:mode === "relative" || $("#recordAngle").value === "" ? null : +$("#recordAngle").value,
           time_unit:$("#recordUnit").value, first_row:+$("#recordFirstRow").value,
-          finger:finger || null, joint:joint ? +joint : null}});
+          finger:finger || null, joint:joint ? +joint : null,
+          view_min:mode === "relative" ? +$("#recordMin").value : null,
+          view_max:mode === "relative" ? +$("#recordMax").value : null,
+          direction:$("#recordDirection").value}});
       }
       if (!currentRecordSelection(selection)) return;
       chart.clear(); chart.paused = false; lastRecordSample = "";
       $("#chartPause").textContent = "Пауза графика";
-      if (mode === "reference") $("#chartMode [data-mode=raw]").click();
+      if (["reference", "relative"].includes(mode)) $("#chartMode [data-mode=raw]").click();
       closeRecordDialog();
     } catch (e) { if (currentRecordSelection(selection)) $("#recordError").textContent = e.message; }
     finally {
@@ -1114,16 +1163,22 @@
   function renderPlayback(src, pose) {
     const playback = src.playback, r = src.recording_view;
     $("#filePlayback").hidden = $("#handPlayback").hidden = src.kind !== "replay";
-    $("#recordScene").hidden = !src.reference_view;
-    $("#recordSource").textContent = src.reference_view ? "Угол Kinovea из записи" : "Запись АЦП";
+    const preview = isRecordPreview(src);
+    $("#recordScene").hidden = !preview;
+    $("#recordSource").textContent = src.relative_view ? "По АЦП · относительное движение" : src.reference_view ? "Угол Kinovea из записи" : "Запись АЦП";
+    $("#relativeDisclaimer").hidden = !src.relative_view;
+    $("#chartPause").textContent = preview ? playback?.paused ? "Продолжить запись" : "Пауза записи"
+      : chart.paused ? "Продолжить график" : "Пауза графика";
     const phase = playback?.ended ? "Конец записи" : playback?.paused ? "Пауза · новые измерения не поступают" : "Воспроизведение";
     const text = `${phase} · время ${r?.time ?? playback?.time ?? "—"} с` + (r ?
-      ` · исходный АЦП ${r.adc} · эталонный угол ${r.angle ?? "не задан"}${r.angle == null ? "" : "°"}` +
-      (src.reference_view ? ` · ${fname(r.finger)}, сустав ${r.joint}. Остальные суставы — исходная поза.` : "") +
-      (r.clamped ? ` Ограничение модели: показано ${r.model_angle}° (0…${r.limit}°); исходный угол ${r.angle}° сохранён.` : "") : "");
+      ` · исходный АЦП ${r.adc}` +
+      (src.relative_view ? ` · относительное движение ${pct(r.bend)} · диапазон просмотра ${r.view_range.low}…${r.view_range.high} АЦП · сгиб при ${r.view_range.direction === "increasing" ? "росте" : "снижении"} АЦП (min/max записи ${r.view_range.min}…${r.view_range.max})`
+        : ` · эталонный угол ${r.angle ?? "не задан"}${r.angle == null ? "" : "°"}`) +
+      (preview ? ` · ${fname(r.finger)}, сустав ${r.joint}. Остальные суставы — исходная поза.` : "") +
+      (r.clamped ? src.relative_view ? " Движение ограничено диапазоном 0–100%." : ` Ограничение модели: показано ${r.model_angle}° (0…${r.limit}°); исходный угол ${r.angle}° сохранён.` : "") : "");
     $$(".record-values").forEach(el => { if (el.textContent !== text) el.textContent = text; });
     $$('[data-playback="toggle"]').forEach(b => { b.textContent = playback?.paused ? "Продолжить" : "Пауза"; b.disabled = !playback || playback.ended; });
-    if (src.reference_view && r) {
+    if (preview && r) {
       if (!recordHand3d && window.FlexHand3D) {
         $("#recordHand3d").hidden = false;
         recordHand3d = window.FlexHand3D.create($("#recordHand3d"));

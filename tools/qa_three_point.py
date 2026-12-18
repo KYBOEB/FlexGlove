@@ -10,6 +10,7 @@ import tempfile
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
 from qa_laptop_layout import THROTTLE
+from qa_state_wait import wait_state
 
 sys.path.insert(0, str(preview.ROOT / "host"))
 from flexglove.storage import Storage
@@ -44,7 +45,8 @@ def replay(page, values):
     text = "Time (s);S1;S2;S3;S4;S5;S6\n" + "".join(
         f"{i*.05};" + ";".join(map(str, values)) + "\n" for i in range(1600))
     assert page.request.post(preview.URL + "/api/connect", data={"kind": "replay", "text": text, "loop": True}).ok
-    page.wait_for_function("async () => { const s=await (await fetch('/api/state')).json();return s.channels.length===6 && s.channels.every(c=>c.mode==='calibrated' && !c.stale); }")
+    wait_state(page, lambda s: len(s['channels']) == 6 and all(
+        c['mode'] == 'calibrated' and not c['stale'] for c in s['channels']))
 
 
 def main():

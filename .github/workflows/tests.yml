@@ -45,6 +45,12 @@ jobs:
       - name: Recorded reference angle, isolated hand movement and real pause
         timeout-minutes: 3
         run: python ../tools/qa_recording_viewer.py
+      - name: Relative ADC recording, real glTF joints, pause and laptop zoom
+        timeout-minutes: 3
+        run: python ../tools/qa_adc_relative.py
+      - name: Camera viewport with delayed observer and broken projection controls
+        timeout-minutes: 2
+        run: python ../tools/qa_viewport_sync.py
       - name: File and sheet selection races and original-code negative control
         timeout-minutes: 3
         run: |
@@ -54,11 +60,16 @@ jobs:
       - name: 3D gesture preview, cancellation, retraining and restart
         timeout-minutes: 5
         run: python ../tools/qa_gesture_preview.py
+      - name: Training failure diagnostics and database cleanup negative control
+        timeout-minutes: 1
+        run: python ../tools/qa_training_attempts.py --failure-control
       - name: Training attempt races, cancellation and saved references
         timeout-minutes: 3
         run: python ../tools/qa_training_attempts.py
       - name: Navigation wait regression and broken navigation control
         timeout-minutes: 2
+        env:
+          PYTHONIOENCODING: cp1252
         run: python ../tools/qa_navigation_wait.py
       - name: Atomic DOM fixtures and negative controls
         timeout-minutes: 2
@@ -89,6 +100,7 @@ jobs:
             docs/analysis/img/review-regressions/three-point/
             docs/analysis/img/review-regressions/recording-viewer/
             docs/analysis/img/review-regressions/recording-selection/
+            docs/analysis/img/review-regressions/adc-relative/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -315,8 +315,12 @@ class Engine:
             await asyncio.sleep(TICK_S)
             self.tick(self.clock())
 
+    @property
+    def recording_preview(self) -> bool:
+        return bool(self.source_info.get("reference_view") or self.source_info.get("relative_view"))
+
     def tick(self, now: float) -> None:
-        if self.source_info.get("reference_view") or (self.source_info.get("playback") or {}).get("paused"):
+        if self.recording_preview or (self.source_info.get("playback") or {}).get("paused"):
             return
         # 1. связь
         link_ok = self.source_info.get("connected", False) and now - self.last_data_time <= LINK_TIMEOUT_S
@@ -355,8 +359,8 @@ class Engine:
         self._tick_gestures(now)
 
     def gesture_input(self, now: float) -> tuple[list[float] | None, dict | None, float | None, str]:
-        if self.source_info.get("reference_view"):
-            return None, None, None, "Эталонный просмотр: обучение и распознавание отключены"
+        if self.recording_preview:
+            return None, None, None, "Просмотр записи: обучение и распознавание отключены"
         if (self.source_info.get("playback") or {}).get("paused"):
             return None, None, None, "Пауза записи: новые измерения не поступают"
         kind = self.source_info.get("kind")
@@ -489,8 +493,8 @@ class Engine:
 
     # ================= калибровка =================
     def _require_real_calibration(self) -> None:
-        if self.source_info.get("reference_view"):
-            raise RuntimeError("Мастер удержания поз предназначен для живой калибровки, а не просмотра угла из файла")
+        if self.recording_preview:
+            raise RuntimeError("Мастер удержания поз предназначен для живой калибровки, а не просмотра записи")
         if self.source_info.get("kind") == "mock":
             raise RuntimeError("В демо используются известные диапазоны генератора")
 
@@ -607,8 +611,8 @@ class Engine:
 
     # ================= запись =================
     def start_recording(self) -> str:
-        if self.source_info.get("reference_view"):
-            raise RuntimeError("Эталонный просмотр не создаёт новые измерения АЦП")
+        if self.recording_preview:
+            raise RuntimeError("Просмотр записи не создаёт новые измерения АЦП")
         if self.source_info.get("kind") == "serial" and self.serial_format == "esp32-timestamp" and not self.channels:
             raise RuntimeError("Дождитесь первого отсчёта ESP32, чтобы определить колонки CSV")
         path = self.recorder.start(len(self.channels) or 5, imu=self._imu_live(self.clock()))

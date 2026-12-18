@@ -24,7 +24,7 @@ from .engine import FINGERS, Engine
 from .parser import SerialFormat
 from .sources import BleSource, MockSource, ReplaySource, SerialSource, Source, list_serial_ports, scan_ble
 from .storage import Storage
-from .recording_import import MappedReplaySource, read_table, select_samples
+from .recording_import import MappedReplaySource, adc_extent, read_table, select_samples
 
 log = logging.getLogger("flexglove")
 # На Windows реестр иногда сопоставляет .js с text/plain — тогда браузер откажется загружать ES-модуль
@@ -86,9 +86,12 @@ class OpenRecordingRequest(BaseModel):
     angle_column: int | None = None
     time_unit: str
     first_row: int = 2
-    mode: Literal["adc", "reference"]
+    mode: Literal["adc", "reference", "relative"]
     finger: str | None = None
     joint: int | None = None
+    view_min: float | None = Field(default=None, allow_inf_nan=False)
+    view_max: float | None = Field(default=None, allow_inf_nan=False)
+    direction: Literal["increasing", "decreasing"] = "increasing"
 
 
 class PlaybackRequest(BaseModel):
@@ -162,7 +165,7 @@ class AppState:
             finally:
                 self.source = None
         self.engine.on_source_status(kind=None, name=None, connected=False, playback=None,
-                                    recording_view=None, reference_view=False, message="Не подключено")
+                                    recording_view=None, reference_view=False, relative_view=False, message="Не подключено")
 
     async def connect(self, req: ConnectRequest) -> None:
         async with self.lock:
@@ -292,8 +295,8 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
 
     @app.post("/api/audio/test/{gesture_id}")
     async def test_audio(gesture_id: str):
-        if engine.source_info.get("reference_view"):
-            raise HTTPException(409, "В эталонном просмотре аудио отключено")
+        if engine.recording_preview:
+            raise HTTPException(409, "В просмотре записи аудио отключено")
         gesture = next((t for t in engine.gestures.templates if t["id"] == gesture_id), None)
         if gesture is None:
             raise HTTPException(404, "Жест не найден")
@@ -329,6 +332,18 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
             state.recording_table = table
             return {**table.describe(), "token": state.recording_token, "revision": revision}
 
+    @app.post("/api/recording/range")
+    async def recording_range(req: OpenRecordingRequest):
+        async with state.lock:
+            if req.token != state.recording_token or state.recording_table is None:
+                raise HTTPException(409, "Выберите файл заново: таблица просмотра уже заменена")
+            try:
+                samples = await asyncio.to_thread(select_samples, state.recording_table, req.time_column,
+                    req.adc_column, None, req.time_unit, req.first_row)
+                return adc_extent(samples)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+
     @app.post("/api/recording/open")
     async def open_recording(req: OpenRecordingRequest):
         async with state.lock:
@@ -336,13 +351,14 @@ def create_app(db_path: Path | str = DEFAULT_DB, demo: bool = False) -> FastAPI:
                 raise HTTPException(409, "Выберите файл заново: таблица просмотра уже заменена")
             try:
                 samples = await asyncio.to_thread(select_samples, state.recording_table, req.time_column,
-                    req.adc_column, req.angle_column, req.time_unit, req.first_row)
+                    req.adc_column, None if req.mode == "relative" else req.angle_column, req.time_unit, req.first_row)
                 src = MappedReplaySource(engine.on_raw, engine.on_source_status, state.recording_table,
-                                         samples, req.mode, req.finger, req.joint)
+                                         samples, req.mode, req.finger, req.joint,
+                                         req.view_min, req.view_max, req.direction)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
             await state.disconnect()
-            if req.mode == "reference":
+            if req.mode in ("reference", "relative"):
                 engine.recorder.stop()
             state.source = src
             await src.start()

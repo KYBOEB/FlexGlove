@@ -6,7 +6,7 @@ import tempfile
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 import qa_gesture_preview as preview
-from qa_laptop_layout import extension, zoom, navigation_state, NAVIGATION_TRACE, snapshot, wait_navigation
+from qa_laptop_layout import extension, zoom, navigation_state, NAVIGATION_TRACE, snapshot, wait_navigation, navigate
 
 OUT = preview.ROOT / "docs/analysis/img/review-regressions"
 
@@ -62,13 +62,29 @@ def main():
             page.evaluate("""() => document.querySelector('.tab[href="#settings"]').addEventListener('click',e=>{
               e.preventDefault();
             },{once:true})""")
-            page.locator('.tab[href="#settings"]').click()
             try:
-                wait_navigation(page, "settings", timeout=700)
+                navigate(page, "settings", [], worker, timeout=700)
             except PlaywrightTimeout:
                 rows.append({"case": "broken_navigation_still_fails", **navigation_state(page)})
             else:
                 raise AssertionError("Проверка пропустила неработающую навигацию")
+            # Перекрытую вкладку нельзя обходить кликом через evaluate/force.
+            page.evaluate("""() => {
+              const button=document.querySelector('.tab[href="#settings"]'),r=button.getBoundingClientRect();
+              const blocker=document.createElement('div');blocker.id='qaTabBlocker';
+              Object.assign(blocker.style,{position:'fixed',left:r.x+'px',top:r.y+'px',
+                width:r.width+'px',height:r.height+'px',zIndex:99999,background:'white'});
+              document.body.append(blocker);
+            }""")
+            try:
+                try:
+                    navigate(page, "settings", [], worker, timeout=700)
+                except AssertionError:
+                    rows.append({"case":"blocked_tab_still_fails",**navigation_state(page)})
+                else:
+                    raise AssertionError('Проверка пропустила перекрытую вкладку')
+            finally:
+                page.evaluate("document.querySelector('#qaTabBlocker').remove()")
             assert not errors, errors
         finally:
             (OUT / "navigation-wait.json").write_text(json.dumps({"checks": rows, "page_errors": errors},

@@ -17,6 +17,7 @@ from openpyxl import Workbook
 from playwright.sync_api import sync_playwright
 import qa_gesture_preview as preview
 from qa_laptop_layout import THROTTLE
+from qa_state_wait import wait_state
 
 sys.path.insert(0, str(preview.ROOT / "host"))
 from flexglove.recording_import import read_table, select_samples
@@ -159,6 +160,7 @@ def main():
                 page.wait_for_function("document.querySelector('#filePlayback .record-values').textContent.includes('эталонный угол 60°')")
                 pause(page)
                 before, pose = state(page), hand(page)
+                assert page.locator('#gestureWords').inner_text() == 'Угол Kinovea из записи'
                 controls_y = page.locator('#filePlayback [data-playback="toggle"]').evaluate('el=>el.getBoundingClientRect().top+scrollY')
                 assert before['channels'] == [] and before['source']['recording_view']['angle'] == 60, before['source']
                 assert pose['angles']['index'] == {'proximal':0,'intermediate':60,'distal':0}
@@ -227,7 +229,7 @@ def main():
             assert page.locator('#recordMode').input_value() == 'legacy'
             assert page.locator('#recordAngle').is_disabled() and page.locator('#recordJoint').is_disabled()
             page.locator('#recordOpen').click()
-            page.wait_for_function("async () => (await (await fetch('/api/state')).json()).n_channels===2")
+            wait_state(page, lambda s: s['n_channels'] == 2)
             pause(page)
             adc = state(page)
             assert [c['raw'] for c in adc['channels']] == [123,456]

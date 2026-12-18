@@ -377,7 +377,7 @@ class Hand3D {
 
   /** q — ориентация руки в мире [w, x, y, z] (ядро: orientation.q_world) или null — исходная поза «пальцы вверх»;
       bends — {палец: 0..1}; sensed — множество пальцев с сенсором; hand — "right" | "left". */
-  setTarget({ q, bends, joints, sensed, hand, immediate = false }) {
+  setTarget({ q, bends, joints, sensed, hand, immediate = false, preserveRest = false }) {
     this.immediate = immediate;
     if (hand) this.setHand(hand);
     this._setWorldQuat(q || Q_DEFAULT_WORLD);
@@ -387,7 +387,7 @@ class Hand3D {
       if (changed) this._applyGhost();
     }
     for (const f of FINGERS) this.bendTarget[f] = this.sensed.has(f) ? Math.min(1, Math.max(0, bends?.[f] ?? 0)) : NEUTRAL_BEND;
-    this.angleTarget = joints ? Object.fromEntries(FINGERS.map(f => [f, independentAngles(f, joints[f])])) : null;
+    this.angleTarget = joints ? Object.fromEntries(FINGERS.map(f => [f, independentAngles(f, joints[f], preserveRest)])) : null;
   }
 
   /** «Вид по умолчанию»: камера сверху-сбоку на расстоянии кадрирования (вращение мышью сбрасывается). */
@@ -452,6 +452,7 @@ class Hand3D {
 
   _resize() {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    this._viewportWidth = w; this._viewportHeight = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // центр кадра — середина видимой части: окно проекции сдвигается на половину разницы отступов
@@ -485,7 +486,12 @@ class Hand3D {
       this.syncView(this.mirror);
     }
     this.controls.update();
-    if (this.container.offsetParent) this.renderer.render(this.scene, this.camera);
+    if (this.container.offsetParent) {
+      // ResizeObserver может прийти после первого кадра показанной вкладки.
+      // Камера и буфер должны соответствовать текущему размеру уже в этом кадре.
+      if (this._viewportWidth !== this.container.clientWidth || this._viewportHeight !== this.container.clientHeight) this._resize();
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   /** Без интерполяции: снимок должен совпадать с медианой сохранённого эталона. */

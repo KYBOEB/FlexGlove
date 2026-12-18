@@ -141,4 +141,4 @@ class ReplaySource(Source):
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
         self.on_status(kind=None, name=None, connected=False, playback=None, recording_view=None,
-                       reference_view=False, message="Не подключено")
+                       reference_view=False, relative_view=False, message="Не подключено")

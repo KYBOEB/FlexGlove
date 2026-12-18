@@ -130,23 +130,36 @@ def navigation_state(page):
         visibility:getComputedStyle(e).visibility,rect:e.getBoundingClientRect().toJSON()}))})""")
 
 
-def navigate(page, tab, attempts, worker):
-    button = page.locator(f'.tab[href="#{tab}"]')
+def navigate(page, tab, attempts, worker, timeout=10000):
+    # После resize Windows иногда зависает в служебном поиске Locator, хотя
+    # вкладка уже видна и RAF работает. Снимаем геометрию атомарно, проверяем
+    # попадание в реальный элемент и посылаем обычный клик мыши по его центру.
+    target = page.evaluate("""tab => {
+      const buttons=document.querySelectorAll(`.tab[href="#${tab}"]`);
+      if(buttons.length!==1)throw Error(`Expected one tab ${tab}, got ${buttons.length}`);
+      const button=buttons[0], r=button.getBoundingClientRect(), style=getComputedStyle(button);
+      const x=r.x+r.width/2,y=r.y+r.height/2, hit=document.elementFromPoint(x,y);
+      return {box:r.toJSON(),visible:r.width>0 && r.height>0 && style.display!=='none' && style.visibility==='visible',
+        enabled:!button.hasAttribute('disabled') && button.getAttribute('aria-disabled')!=='true',
+        inViewport:x>=0 && y>=0 && x<innerWidth && y<innerHeight,
+        hit:hit?.closest('.tab')===button,blockedBy:hit?.outerHTML.slice(0,400),x,y};
+    }""", tab)
     attempt = {"target": tab, "zoom": zoom_value(worker), "before": navigation_state(page),
-               "box": button.bounding_box(), "visible":button.is_visible(), "enabled":button.is_enabled()}
+               **target}
     box = attempt["box"]
     if box:
         attempt["click_center"] = {"x":box["x"]+box["width"]/2, "y":box["y"]+box["height"]/2}
     attempts.append(attempt)
     started = time.monotonic()
     try:
-        button.click()
-        wait_navigation(page, tab)
+        assert target['visible'] and target['enabled'] and target['inViewport'] and target['hit'], attempt
+        page.mouse.click(target['x'],target['y'])
+        wait_navigation(page, tab, timeout=timeout)
     finally:
         attempt["elapsed_s"] = time.monotonic() - started
         attempt["after"] = navigation_state(page)
         if sys.exc_info()[0]:
-            print(json.dumps({"navigation_failure":attempt},ensure_ascii=False),flush=True)
+            print(json.dumps({"navigation_failure":attempt},ensure_ascii=True),flush=True)
 
 
 def wait_navigation(page, tab, timeout=10000):
@@ -168,9 +181,22 @@ def zoom_value(worker):
     }""")
 
 
+def wait_hand_frame(page, timeout=10000):
+    # Ждём кадр текущей модели и текущего размера, а не достижения нужной
+    # геометрии. Само центрирование и границы по-прежнему проверяются отдельно.
+    page.wait_for_function("""() => {
+      const h=window.__qaHands?.[0];
+      if(!h?.container.offsetParent)return true;
+      const frame=h.__qaFrameViewport,w=h.container.clientWidth,height=h.container.clientHeight;
+      return !!h.model && h.__qaFrameModel===h.model && frame?.width===w && frame.height===height
+        && frame.viewWidth===w && frame.viewHeight===height;
+    }""", polling=50, timeout=timeout)
+
+
 def capture(page, rows, label, baseline, screenshot=True):
     page.wait_for_timeout(160)
     long_values(page)
+    wait_hand_frame(page)
     row = {"case": label, **page.evaluate(MEASURE)}
     rows.append(row)
     if screenshot:
@@ -217,6 +243,23 @@ def table_scroll_state(page, *, reset=False):
       if(reset)e.scrollLeft=0;
       return {overflow:e.scrollWidth>e.clientWidth,left:e.scrollLeft};
     }""", reset)
+
+
+def scroll_existing(page, selector):
+    # Постоянный элемент уже открытой вкладки: проверяем DOM напрямую, без
+    # повторного waitForSelector в utility world, и проверяем результат scroll.
+    return page.evaluate("""selector => {
+      const nodes=document.querySelectorAll(selector);
+      if(nodes.length!==1)throw Error(`Scroll target ${selector}: expected 1 element, got ${nodes.length}`);
+      const e=nodes[0],style=getComputedStyle(e),before=e.getBoundingClientRect();
+      if(!before.width || !before.height || style.visibility!=='visible' || style.display==='none')
+        throw Error(`Scroll target ${selector}: not visible`);
+      e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      const after=e.getBoundingClientRect();
+      if(after.bottom<=0 || after.top>=innerHeight || after.right<=0 || after.left>=innerWidth)
+        throw Error(`Scroll target ${selector}: outside viewport after scroll`);
+      return {before:before.toJSON(),after:after.toJSON(),scroll:[scrollX,scrollY]};
+    }""", selector)
 
 
 def long_values(page):
@@ -311,7 +354,7 @@ def main():
                     page.wait_for_timeout(300)
                     print(page.evaluate("({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,scale:visualViewport.scale})"), flush=True)
                 page.locator('.tab[href="#signals"]').click()
-                page.locator('#chBody').scroll_into_view_if_needed()
+                scroll_existing(page, '#chBody')
                 page.wait_for_timeout(500)
                 print(page.evaluate("({y:scrollY,top:document.querySelector('.topbar').getBoundingClientRect().top,table:document.querySelector('#chBody').getBoundingClientRect().toJSON()})"),flush=True)
                 snapshot(page,OUT/'probe-native.png')
@@ -345,7 +388,7 @@ def main():
                         tag = f"{width}x{height}-z{int(factor*100)}-{kind}-{side}"
                         print(tag, flush=True)
                         for tab in ["hand", "gestures", "signals", "settings", "hand"]:
-                            prior_tab=page.locator('.tab.active').get_attribute('data-tab')
+                            prior_tab=page.evaluate("document.querySelector('.tab.active')?.dataset.tab")
                             navigate(page, tab, navigation, worker)
                             if not args.baseline and prior_tab != tab:
                                 page.wait_for_function('scrollY===0 && scrollX===0', polling=50)
@@ -353,7 +396,7 @@ def main():
                                 page.locator('#srcKind [data-kind="serial"]').click()
                             capture(page, rows, f"{tag}-{tab}-{len(rows)}", args.baseline)
                             if tab=='signals':
-                                page.locator('#chBody').scroll_into_view_if_needed()
+                                scroll_existing(page, '#chBody')
                                 capture(page,rows,tag+'-channel-table',args.baseline)
                                 region=page.locator('.table-scroll').first
                                 if not args.baseline and table_scroll_state(page)['overflow']:
@@ -378,12 +421,12 @@ def main():
                                 capture(page, rows, tag+f'-imu-{pose["roll"]}', False, screenshot=False)
                             page.set_viewport_size({"width":width-37,"height":height-29})
                             capture(page, rows, tag+"-resize", False, screenshot=False)
-                            page.locator('.tab[href="#signals"]').click()
+                            navigate(page, 'signals', navigation, worker)
                             page.set_viewport_size({"width":width,"height":height})
-                            page.locator('.tab[href="#hand"]').click()
+                            navigate(page, 'hand', navigation, worker)
                             returned = capture(page, rows, tag+"-return", False, screenshot=False)
                             assert max(abs(a-b) for a,b in zip(rotated["hand"]["direction"],returned["hand"]["direction"])) < 1e-9
-                        page.locator('.tab[href="#gestures"]').click()
+                        navigate(page, 'gestures', navigation, worker)
                         page.locator("#createGesture").click()
                         page.locator("#gestureName").fill("ДлинноеНазвание"*5)
                         reachable(page,"#gestureTrain",False)
@@ -394,7 +437,7 @@ def main():
                         directions=page.evaluate("window.__qaHands.filter(h=>!h.disposed).map(h=>h.camera.position.clone().sub(h.controls.target).normalize().toArray())")
                         assert max(abs(a-b) for a,b in zip(*directions))<1e-9, directions
                         page.locator("#gestureClose").click()
-                        page.locator('.tab[href="#settings"]').click()
+                        navigate(page, 'settings', navigation, worker)
                         # Демо запрещает реальную запись калибровки: открываем только UI мастера.
                         with dom_fixture(page, [
                             ["#wizard", "hidden", False],
@@ -411,13 +454,13 @@ def main():
                             ])
                             reachable(page,"#wzSave",False)
                             capture(page, rows, tag+"-calibration-review", False)
-                        page.locator('.tab[href="#signals"]').click()
+                        navigate(page, 'signals', navigation, worker)
                         # Размещение окна протокола без записи CSV в пользовательскую папку.
                         with dom_fixture(page, [["#proto", "hidden", False],
                                                 ["#protoCmd", "textContent", "Разогните палец"]]):
                             reachable(page,'#protoCancel',False)
                             capture(page,rows,tag+'-protocol',False)
-                        page.locator('.tab[href="#hand"]').click()
+                        navigate(page, 'hand', navigation, worker)
                         reachable(page,"#viewReset",False)
                         page.locator("#viewReset").click()
             # Нет WebGL: должен оставаться доступен штатный 2D-силуэт обеих рук.
