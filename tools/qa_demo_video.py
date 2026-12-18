@@ -48,11 +48,14 @@ def fixture(db):
         feed(pose, 23)
         assert engine.gestures.training_result["status"] == "saved"
     storage.close()
-    samples = [[.4] * 6] * 30
+    # Чистый CI-стенд на штатной номинальной частоте 50 Гц. Реальная
+    # демонстрационная запись на 20 Гц проверяется отдельно через --profile.
+    rate = 50
+    samples = [[.4] * 6] * 75
     for _, pose, _ in poses:
-        samples += [pose] * 85 + [[.4] * 6] * 35
+        samples += [pose] * 213 + [[.4] * 6] * 87
     return "Time (s);S1;S2;S3;S4;S5;S6\n" + "\n".join(
-        f"{i * .05:.2f};" + ";".join(str(1000 + 2000 * v) for v in pose)
+        f"{i / rate:.2f};" + ";".join(str(1000 + 2000 * v) for v in pose)
         for i, pose in enumerate(samples))
 
 
@@ -293,24 +296,37 @@ def main():
             # эпизод. Исходная запись и её эталоны не меняются; подтверждает ядро.
             state = preview.state(page)
             template = state['gesture_system']['templates'][0]
-            samples = [[.4] * 6] * 50 + [template['reference']] * 80
+            # Здесь проверяем подавление анимации, а не качество временных
+            # интервалов 20 Гц: короткий контроль идёт со штатной частотой 50 Гц.
+            # Исходная демонстрационная запись и пороги ядра не меняются.
+            control_rate = 50
+            samples = [[.4] * 6] * 125 + [template['reference']] * 200
             # После конца исходного CSV живые channels могут быть пусты.
             # Берём неизменённую шкалу из контекста сохранённого эталона.
             calibration = [c['calibration'] for c in template['context']['channels']]
             assert len(calibration) == 6 and len(template['reference']) == 6
             raw = lambda pose: [c['open'] + (c['fist']-c['open'])*v for c,v in zip(calibration,pose)]
             motion_csv = 'Time (s);S1;S2;S3;S4;S5;S6\n' + '\n'.join(
-                f'{i*.05:.2f};'+';'.join(str(v) for v in raw(pose)) for i,pose in enumerate(samples))
+                f'{i/control_rate:.2f};'+';'.join(str(v) for v in raw(pose)) for i,pose in enumerate(samples))
             assert page.request.post(preview.URL + '/api/connect',data={
                 'kind':'replay','text':motion_csv,'name':'reduced-motion-control.csv','loop':False}).ok
-            wait_state(page, lambda s: (s['gesture_system']['triggered'] or {}).get('sequence',0) > prior,
-                       timeout_ms=20000)
+            control_states = []
+            def confirmed(state):
+                g = state['gesture_system']
+                row = {k:g.get(k) for k in ('reason','candidate','latched','needs_exit','nearest_distance','triggered')}
+                row.update(source=state['source'],channels=[{'bend':c['bend'],'stale':c['stale'],'cal':c['cal']} for c in state['channels']])
+                control_states.append(row)
+                return (g['triggered'] or {}).get('sequence',0) > prior
+            try:
+                wait_state(page, confirmed, timeout_ms=20000)
+            finally:
+                (OUT / 'reduced-states.json').write_text(json.dumps(control_states,ensure_ascii=False,indent=2),encoding='utf-8')
             page.wait_for_function('''prior=>window.__effectFrames.some(e=>e.sequence>prior && e.reduced)''',
                                    arg=prior, polling=50)
             assert page.locator('.emoji-particle').count() == 0
             checks.append('reduced motion: новый triggered без анимации, переход панели отключён')
             assert not errors, errors
-            result = {'profile':str(args.profile) if args.profile else 'temporary CI fixture',
+            result = {'profile':str(args.profile) if args.profile else 'temporary CI fixture (nominal 50 Hz)',
                       'checks':checks,'matrix':rows,'events':events,'births':csv_births,
                       'panel_clicks':csv_clicks,'particle_frames':csv_frames,
                       'reduced_frames':page.evaluate('window.__effectFrames'),'errors':errors}
