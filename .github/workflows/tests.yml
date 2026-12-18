@@ -42,6 +42,12 @@ jobs:
       - name: Install Linux browser dependencies
         if: runner.os == 'Linux'
         run: python -m playwright install-deps chromium
+      - name: CSV confirmed effects and collapsible hand panel at real browser zoom
+        timeout-minutes: 5
+        run: python ../tools/qa_demo_video.py
+      - name: Hidden particle overlay negative control after real panel click
+        timeout-minutes: 2
+        run: python ../tools/qa_demo_video.py --negative-control
       - name: Recorded reference angle, isolated hand movement and real pause
         timeout-minutes: 3
         run: python ../tools/qa_recording_viewer.py
@@ -89,9 +95,6 @@ jobs:
       - name: Six sensor layout and real browser zoom
         timeout-minutes: 5
         run: python ../tools/qa_laptop_layout.py --smoke --joints
-      - name: CSV confirmed effects and collapsible hand panel at real browser zoom
-        timeout-minutes: 5
-        run: python ../tools/qa_demo_video.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

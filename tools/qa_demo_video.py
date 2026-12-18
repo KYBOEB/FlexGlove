@@ -12,7 +12,7 @@ import tempfile
 import time
 import traceback
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 import qa_gesture_preview as preview
 from qa_laptop_layout import MEASURE, THROTTLE, extension, zoom, wait_navigation, wait_hand_frame
 from qa_state_wait import wait_state
@@ -57,7 +57,30 @@ def fixture(db):
 
 
 TRACE = """() => {
-  window.__effectFrames=[]; window.__births=[];
+  window.__effectFrames=[]; window.__births=[]; window.__panelClicks=[]; window.__particleFrames=[];
+  const clicks=new WeakMap();
+  document.addEventListener('click',e=>{
+    if(!e.target.closest('#handPanelToggle'))return;
+    clicks.set(e,{nodes:[...document.querySelectorAll('.emoji-particle')],at:performance.now()});
+  },true);
+  document.addEventListener('click',e=>{
+    const click=clicks.get(e);if(!click)return;
+    window.__panelClicks.push({at:click.at,before:click.nodes.length,
+      remaining:click.nodes.filter(n=>n.isConnected).length,
+      collapsed:document.querySelector('#tab-hand').classList.contains('panel-collapsed')});
+  });
+  const frame=()=>{
+    const nodes=[...document.querySelectorAll('.emoji-particle')];
+    if(nodes.length)window.__particleFrames.push({at:performance.now(),
+      collapsed:document.querySelector('#tab-hand').classList.contains('panel-collapsed'),
+      panelHidden:getComputedStyle(document.querySelector('#handPanel')).visibility==='hidden',
+      visible:nodes.filter(n=>{
+        const r=n.getBoundingClientRect(),s=getComputedStyle(n),layer=getComputedStyle(n.parentElement);
+        return r.bottom>0 && r.top<innerHeight && +s.opacity>.1 && s.visibility==='visible'
+          && layer.visibility==='visible' && layer.display!=='none' && +layer.opacity>.1;
+      }).length});
+    requestAnimationFrame(frame);
+  };requestAnimationFrame(frame);
   const original=GestureEffects.prototype.update;
   GestureEffects.prototype.update=function(s) {
     const before=this.particles.size, seq=this.cursor.sequence;
@@ -102,9 +125,13 @@ def toggle(page, collapsed):
 
 
 def main():
+    global OUT
     parser = argparse.ArgumentParser()
     parser.add_argument('--profile', type=Path)
+    parser.add_argument('--negative-control', action='store_true')
     args = parser.parse_args()
+    if args.negative_control:
+        OUT = OUT / 'negative-control'
     OUT.mkdir(parents=True, exist_ok=True)
     errors, rows, checks = [], [], []
     with tempfile.TemporaryDirectory(prefix='flexglove-video-') as tmp, sync_playwright() as pw:
@@ -138,6 +165,9 @@ def main():
             page.goto(preview.URL + '/#hand')
             page.wait_for_function("window.__qaHands?.[0]?.model?.kind==='gltf'")
             page.evaluate(TRACE)
+            page.screenshot(path=str(OUT / 'hand-initial-open.png'))
+            if args.negative_control:
+                page.add_style_tag(content='body:has(#tab-hand.panel-collapsed) #gestureEffects { visibility: hidden; }')
             s = preview.state(page)
             assert s['effects_enabled'] is True
             assert len(s['gesture_system']['templates']) == 3
@@ -163,22 +193,32 @@ def main():
                       emoji:e.textContent,rect:e.getBoundingClientRect().toJSON(),
                       opacity:getComputedStyle(e).opacity}))''')
                     assert len(particles) == 6 and all(0 < p['rect']['top'] < 768 and float(p['opacity']) > .5 for p in particles), particles
-                    page.screenshot(path=str(OUT / f'csv-{effect}-open.png'))
                     stage = page.locator('.stage').bounding_box()
                     page.mouse.move(stage['x']+stage['width']*.45,stage['y']+stage['height']*.5)
                     page.mouse.down()
                     page.mouse.move(stage['x']+stage['width']*.47,stage['y']+stage['height']*.51,steps=2)
                     page.mouse.up()
-                    before = geometry(page)
-                    after = toggle(page, True)
-                    assert after['stage']['width'] > before['stage']['width']
-                    assert max(abs(a-b) for a,b in zip(before['hand']['direction'],after['hand']['direction'])) < 1e-6
-                    assert page.locator('.emoji-particle').count() == 6
+                    # Снимки и обход всех вершин glTF на Windows CI могут занять
+                    # больше времени, чем жизнь частиц. Сам клик проверяем в его
+                    # задаче браузера, видимость — на настоящих кадрах после него.
+                    page.locator('#handPanelToggle').click()
+                    click = page.evaluate('window.__panelClicks.at(-1)')
+                    assert click['collapsed'] and click['before'] == click['remaining'] == 6, click
+                    try:
+                        page.wait_for_function('''at=>window.__particleFrames.some(f=>f.at>=at && f.collapsed && f.panelHidden && f.visible===6)''',
+                                               arg=click['at'],polling=50,timeout=1800)
+                    except PlaywrightTimeout:
+                        if not args.negative_control:
+                            raise
+                        print('Negative control: hidden overlay rejected after real panel click',flush=True)
+                        return
+                    assert not args.negative_control, 'Negative control accepted hidden particles'
                     page.screenshot(path=str(OUT / f'csv-{effect}-closed.png'))
-                    toggle(page, False)
-                    count = page.evaluate('window.__births.length')
-                    page.wait_for_timeout(900)
-                    assert page.evaluate('window.__births.length') == count
+                    # До следующего эпизода не делаем тяжёлый обход glTF.
+                    # Полная геометрия обеих панелей проверяется матрицей ниже.
+                    page.locator('#handPanelToggle').click()
+                    page.wait_for_function("document.querySelector('#handPanelToggle').getAttribute('aria-expanded')==='true'",
+                                           polling=50)
             assert found == {'attention','talk','together'}, page.evaluate('window.__effectFrames')
             page.wait_for_timeout(2700)
             launches = page.evaluate('window.__effectFrames.filter(e=>e.added===6)')
@@ -186,6 +226,8 @@ def main():
             assert page.evaluate('window.__births.length') == 18
             assert page.evaluate('window.__births.every(p=>p.top>=innerHeight)')
             csv_births = page.evaluate('window.__births')
+            csv_clicks = page.evaluate('window.__panelClicks')
+            csv_frames = page.evaluate('window.__particleFrames')
             assert page.locator('.emoji-particle').count() == 0
             checks.append('CSV: три подтверждения, по шесть видимых частиц, без MP3; сворачивание во время вылета')
             # Геометрия после реальных вращений, разные размеры и настоящий browser zoom.
@@ -260,6 +302,7 @@ def main():
             assert not errors, errors
             result = {'profile':str(args.profile) if args.profile else 'temporary CI fixture',
                       'checks':checks,'matrix':rows,'events':events,'births':csv_births,
+                      'panel_clicks':csv_clicks,'particle_frames':csv_frames,
                       'reduced_frames':page.evaluate('window.__effectFrames'),'errors':errors}
             (OUT / 'result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
             print(json.dumps({'checks':len(checks),'matrix':len(rows),'effects':sorted(found),'errors':errors}))
@@ -269,6 +312,8 @@ def main():
             if browser:
                 page.screenshot(path=str(OUT / 'failure.png'))
                 (OUT / 'failure.json').write_text(json.dumps(page.evaluate('window.__effectFrames || []'),ensure_ascii=False,indent=2),encoding='utf-8')
+                (OUT / 'failure-frames.json').write_text(json.dumps(page.evaluate('''() => ({
+                    clicks:window.__panelClicks,births:window.__births,frames:window.__particleFrames})'''),ensure_ascii=False,indent=2),encoding='utf-8')
                 (OUT / 'failure-state.json').write_text(json.dumps(preview.state(page),ensure_ascii=False,indent=2),encoding='utf-8')
             raise
         finally:
