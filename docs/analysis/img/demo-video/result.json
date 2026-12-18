@@ -1,0 +1,1294 @@
+{
+  "profile": "data\\IMG_8159-replay",
+  "checks": [
+    "CSV: три подтверждения, по шесть видимых частиц, без MP3; сворачивание во время вылета",
+    "1366×768 / 1920×1080; zoom 100/125/150%; вращение + клавиатура; геометрия",
+    "Навигация, удержание, WS reconnect, reload: без повторов; локальное состояние сохранено",
+    "reduced motion: новый triggered без анимации, переход панели отключён"
+  ],
+  "matrix": [
+    {
+      "physical_viewport": [
+        1366,
+        768
+      ],
+      "zoom": 1,
+      "open": {
+        "inner": [
+          1366,
+          768
+        ],
+        "client": 1366,
+        "scroll": 1366,
+        "dpr": 1,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1366,
+          "height": 57,
+          "client": 1366,
+          "scroll": 1366
+        },
+        "stage": {
+          "x": 0,
+          "y": 57,
+          "width": 997.1875,
+          "height": 711,
+          "client": 997,
+          "scroll": 997
+        },
+        "canvas": {
+          "x": 0,
+          "y": 57,
+          "width": 997.1875,
+          "height": 711,
+          "client": 997,
+          "scroll": 997
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            498.5,
+            367.49999999999983
+          ],
+          "expected": [
+            498.5,
+            367.5
+          ],
+          "error": 1.7053025658242404e-13,
+          "bounds": {
+            "left": 392.95376320874635,
+            "right": 534.0215736817164,
+            "top": 177.37515366160753,
+            "bottom": 454.7729865517841
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -0.4205724423680896,
+            0.9048269100802104,
+            0.0663858683398715
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      },
+      "closed": {
+        "inner": [
+          1366,
+          768
+        ],
+        "client": 1366,
+        "scroll": 1366,
+        "dpr": 1,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1366,
+          "height": 57,
+          "client": 1366,
+          "scroll": 1366
+        },
+        "stage": {
+          "x": 0,
+          "y": 57,
+          "width": 1366,
+          "height": 711,
+          "client": 1366,
+          "scroll": 1366
+        },
+        "canvas": {
+          "x": 0,
+          "y": 57,
+          "width": 1366,
+          "height": 711,
+          "client": 1366,
+          "scroll": 1366
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            683,
+            367.49999999999983
+          ],
+          "expected": [
+            683,
+            367.5
+          ],
+          "error": 1.7053025658242404e-13,
+          "bounds": {
+            "left": 577.4537632087464,
+            "right": 718.5215736817164,
+            "top": 177.37515366160753,
+            "bottom": 454.7729865517841
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -0.4205724423680896,
+            0.9048269100802104,
+            0.0663858683398715
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      }
+    },
+    {
+      "physical_viewport": [
+        1366,
+        768
+      ],
+      "zoom": 1.25,
+      "open": {
+        "inner": [
+          1093,
+          614
+        ],
+        "client": 1093,
+        "scroll": 1093,
+        "dpr": 1.25,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1092.800048828125,
+          "height": 56.79999923706055,
+          "client": 1093,
+          "scroll": 1093
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 792.7999877929688,
+          "height": 557.4000244140625,
+          "client": 793,
+          "scroll": 793
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 792.7999877929688,
+          "height": 557.4000244140625,
+          "client": 793,
+          "scroll": 793
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            396.5000000000001,
+            290.4999999999998
+          ],
+          "expected": [
+            396.5,
+            290.5
+          ],
+          "error": 2.5421149729252077e-13,
+          "bounds": {
+            "left": 251.16610009339124,
+            "right": 456.32422694963367,
+            "top": 261.5248856647908,
+            "bottom": 382.874099146501
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -3.7637942806106454e-07,
+            0.9999999999995001,
+            -9.264656097946068e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      },
+      "closed": {
+        "inner": [
+          1093,
+          614
+        ],
+        "client": 1093,
+        "scroll": 1093,
+        "dpr": 1.25,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1092.800048828125,
+          "height": 56.79999923706055,
+          "client": 1093,
+          "scroll": 1093
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 1092.800048828125,
+          "height": 557.4000244140625,
+          "client": 1093,
+          "scroll": 1093
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 1092.800048828125,
+          "height": 557.4000244140625,
+          "client": 1093,
+          "scroll": 1093
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            546.5000000000001,
+            290.4999999999998
+          ],
+          "expected": [
+            546.5,
+            290.5
+          ],
+          "error": 2.5421149729252077e-13,
+          "bounds": {
+            "left": 401.16610009339126,
+            "right": 606.3242269496337,
+            "top": 261.5248856647908,
+            "bottom": 382.874099146501
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -3.7637942806106454e-07,
+            0.9999999999995001,
+            -9.264656097946068e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      }
+    },
+    {
+      "physical_viewport": [
+        1366,
+        768
+      ],
+      "zoom": 1.5,
+      "open": {
+        "inner": [
+          911,
+          512
+        ],
+        "client": 911,
+        "scroll": 911,
+        "dpr": 1.5,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 910.6666870117188,
+          "height": 56.66666793823242,
+          "client": 911,
+          "scroll": 911
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 610.6666870117188,
+          "height": 455,
+          "client": 611,
+          "scroll": 611
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 610.6666870117188,
+          "height": 455,
+          "client": 611,
+          "scroll": 611
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            305.5,
+            239.5000000000001
+          ],
+          "expected": [
+            305.5,
+            239.5
+          ],
+          "error": 1.1368683772161603e-13,
+          "bounds": {
+            "left": 280.48396834228805,
+            "right": 386.5864391020084,
+            "top": 205.3688914906503,
+            "bottom": 356.1265452940828
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            7.701594478967091e-07,
+            0.9999999999994998,
+            -6.379210965295998e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      },
+      "closed": {
+        "inner": [
+          911,
+          512
+        ],
+        "client": 911,
+        "scroll": 911,
+        "dpr": 1.5,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 910.6666870117188,
+          "height": 56.66666793823242,
+          "client": 911,
+          "scroll": 911
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 910.6666870117188,
+          "height": 455,
+          "client": 911,
+          "scroll": 911
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 910.6666870117188,
+          "height": 455,
+          "client": 911,
+          "scroll": 911
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            455.5,
+            239.5000000000001
+          ],
+          "expected": [
+            455.5,
+            239.5
+          ],
+          "error": 1.1368683772161603e-13,
+          "bounds": {
+            "left": 430.48396834228805,
+            "right": 536.5864391020084,
+            "top": 205.3688914906503,
+            "bottom": 356.1265452940828
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            7.701594478967091e-07,
+            0.9999999999994998,
+            -6.379210965295998e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      }
+    },
+    {
+      "physical_viewport": [
+        1920,
+        1080
+      ],
+      "zoom": 1,
+      "open": {
+        "inner": [
+          1920,
+          1080
+        ],
+        "client": 1920,
+        "scroll": 1920,
+        "dpr": 1,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1920,
+          "height": 57,
+          "client": 1920,
+          "scroll": 1920
+        },
+        "stage": {
+          "x": 0,
+          "y": 57,
+          "width": 1540,
+          "height": 1023,
+          "client": 1540,
+          "scroll": 1540
+        },
+        "canvas": {
+          "x": 0,
+          "y": 57,
+          "width": 1540,
+          "height": 1023,
+          "client": 1540,
+          "scroll": 1540
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            770.0000000000002,
+            523.4999999999999
+          ],
+          "expected": [
+            770,
+            523.5
+          ],
+          "error": 2.5421149729252077e-13,
+          "bounds": {
+            "left": 704.2161864538342,
+            "right": 1042.0446096761182,
+            "top": 325.33360739979037,
+            "bottom": 620.4382026965799
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            7.471883308593151e-07,
+            0.9999999999995,
+            6.646792450571641e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      },
+      "closed": {
+        "inner": [
+          1920,
+          1080
+        ],
+        "client": 1920,
+        "scroll": 1920,
+        "dpr": 1,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1920,
+          "height": 57,
+          "client": 1920,
+          "scroll": 1920
+        },
+        "stage": {
+          "x": 0,
+          "y": 57,
+          "width": 1920,
+          "height": 1023,
+          "client": 1920,
+          "scroll": 1920
+        },
+        "canvas": {
+          "x": 0,
+          "y": 57,
+          "width": 1920,
+          "height": 1023,
+          "client": 1920,
+          "scroll": 1920
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            960.0000000000002,
+            523.4999999999999
+          ],
+          "expected": [
+            960,
+            523.5
+          ],
+          "error": 2.5421149729252077e-13,
+          "bounds": {
+            "left": 894.2161864538343,
+            "right": 1232.0446096761182,
+            "top": 325.33360739979037,
+            "bottom": 620.4382026965799
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            7.471883308593151e-07,
+            0.9999999999995,
+            6.646792450571641e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      }
+    },
+    {
+      "physical_viewport": [
+        1920,
+        1080
+      ],
+      "zoom": 1.25,
+      "open": {
+        "inner": [
+          1536,
+          864
+        ],
+        "client": 1536,
+        "scroll": 1536,
+        "dpr": 1.25,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1536,
+          "height": 56.79999923706055,
+          "client": 1536,
+          "scroll": 1536
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 1156,
+          "height": 807,
+          "client": 1156,
+          "scroll": 1156
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 1156,
+          "height": 807,
+          "client": 1156,
+          "scroll": 1156
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            578,
+            415.49999999999994
+          ],
+          "expected": [
+            578,
+            415.5
+          ],
+          "error": 5.684341886080802e-14,
+          "bounds": {
+            "left": 427.8538331836763,
+            "right": 694.5212443784972,
+            "top": 222.21445781223966,
+            "bottom": 461.9648077618238
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -4.849628737851737e-07,
+            0.9999999999995,
+            8.74585565643589e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      },
+      "closed": {
+        "inner": [
+          1536,
+          864
+        ],
+        "client": 1536,
+        "scroll": 1536,
+        "dpr": 1.25,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1536,
+          "height": 56.79999923706055,
+          "client": 1536,
+          "scroll": 1536
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 1536,
+          "height": 807,
+          "client": 1536,
+          "scroll": 1536
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.79999923706055,
+          "width": 1536,
+          "height": 807,
+          "client": 1536,
+          "scroll": 1536
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            768,
+            415.49999999999994
+          ],
+          "expected": [
+            768,
+            415.5
+          ],
+          "error": 5.684341886080802e-14,
+          "bounds": {
+            "left": 617.8538331836762,
+            "right": 884.5212443784972,
+            "top": 222.21445781223966,
+            "bottom": 461.9648077618238
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -4.849628737851737e-07,
+            0.9999999999995,
+            8.74585565643589e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      }
+    },
+    {
+      "physical_viewport": [
+        1920,
+        1080
+      ],
+      "zoom": 1.5,
+      "open": {
+        "inner": [
+          1280,
+          720
+        ],
+        "client": 1280,
+        "scroll": 1280,
+        "dpr": 1.5,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 56.66666793823242,
+          "client": 1280,
+          "scroll": 1280
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 934.40625,
+          "height": 663,
+          "client": 934,
+          "scroll": 934
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 934.40625,
+          "height": 663,
+          "client": 934,
+          "scroll": 934
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            467.0000000000005,
+            343.5000000000001
+          ],
+          "expected": [
+            467,
+            343.5
+          ],
+          "error": 5.240704272917406e-13,
+          "bounds": {
+            "left": 334.4790446407145,
+            "right": 500.15816384203214,
+            "top": 216.78168286673466,
+            "bottom": 456.07800784466536
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -9.654513104237127e-07,
+            0.9999999999994998,
+            -2.607540369452165e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      },
+      "closed": {
+        "inner": [
+          1280,
+          720
+        ],
+        "client": 1280,
+        "scroll": 1280,
+        "dpr": 1.5,
+        "pageScroll": [
+          0,
+          0
+        ],
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 56.66666793823242,
+          "client": 1280,
+          "scroll": 1280
+        },
+        "stage": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 1280,
+          "height": 663,
+          "client": 1280,
+          "scroll": 1280
+        },
+        "canvas": {
+          "x": 0,
+          "y": 56.66666793823242,
+          "width": 1280,
+          "height": 663,
+          "client": 1280,
+          "scroll": 1280
+        },
+        "hand": {
+          "kind": "gltf",
+          "side": "left",
+          "world": [
+            -1.6653345369377348e-16,
+            -8.881784197001252e-16,
+            -2.220446049250313e-16
+          ],
+          "actual": [
+            640.0000000000005,
+            343.5000000000001
+          ],
+          "expected": [
+            640,
+            343.5
+          ],
+          "error": 4.687428401686771e-13,
+          "bounds": {
+            "left": 507.4790446407145,
+            "right": 673.1581638420322,
+            "top": 216.78168286673466,
+            "bottom": 456.07800784466536
+          },
+          "insets": {
+            "top": 36,
+            "bottom": 12
+          },
+          "direction": [
+            -9.654513104237127e-07,
+            0.9999999999994998,
+            -2.607540369452165e-07
+          ],
+          "pan": false,
+          "damping": false,
+          "autoRotate": false
+        },
+        "table": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "client": 0,
+          "scroll": 0
+        },
+        "tableScroll": 0,
+        "unexpectedScroll": []
+      }
+    }
+  ],
+  "events": [
+    {
+      "session": "d69f3ba5b4634829bc79bb61166f1e39",
+      "sequence": 1,
+      "event": {
+        "sequence": 1,
+        "gesture_id": "300cf1b531b74f1c8a4cdb66564144a9",
+        "at": 63058.937,
+        "effect": "together"
+      },
+      "candidate": "300cf1b531b74f1c8a4cdb66564144a9",
+      "added": 6,
+      "enabled": true,
+      "hidden": false,
+      "reduced": false,
+      "source": {
+        "kind": "replay",
+        "name": "six-channel-synthetic.csv",
+        "connected": true,
+        "message": "Воспроизведение: 711 строк, 6 канал(ов), 35.5 с",
+        "playback": {
+          "paused": false,
+          "ended": false,
+          "index": 146,
+          "count": 711,
+          "time": 7.3
+        },
+        "recording_view": null,
+        "reference_view": false,
+        "relative_view": false,
+        "demo": null
+      },
+      "profile": "replay",
+      "cursor": {
+        "session": "d69f3ba5b4634829bc79bb61166f1e39",
+        "sequence": 1
+      }
+    },
+    {
+      "session": "d69f3ba5b4634829bc79bb61166f1e39",
+      "sequence": 2,
+      "event": {
+        "sequence": 2,
+        "gesture_id": "c03d1cd9e41645aca27557b383c0e412",
+        "at": 63068.703,
+        "effect": "talk"
+      },
+      "candidate": "c03d1cd9e41645aca27557b383c0e412",
+      "added": 6,
+      "enabled": true,
+      "hidden": false,
+      "reduced": false,
+      "source": {
+        "kind": "replay",
+        "name": "six-channel-synthetic.csv",
+        "connected": true,
+        "message": "Воспроизведение: 711 строк, 6 канал(ов), 35.5 с",
+        "playback": {
+          "paused": false,
+          "ended": false,
+          "index": 308,
+          "count": 711,
+          "time": 15.4
+        },
+        "recording_view": null,
+        "reference_view": false,
+        "relative_view": false,
+        "demo": null
+      },
+      "profile": "replay",
+      "cursor": {
+        "session": "d69f3ba5b4634829bc79bb61166f1e39",
+        "sequence": 2
+      }
+    },
+    {
+      "session": "d69f3ba5b4634829bc79bb61166f1e39",
+      "sequence": 3,
+      "event": {
+        "sequence": 3,
+        "gesture_id": "18706a2d2cd44066a900eb5d0d59cf3a",
+        "at": 63081.843,
+        "effect": "attention"
+      },
+      "candidate": "18706a2d2cd44066a900eb5d0d59cf3a",
+      "added": 6,
+      "enabled": true,
+      "hidden": false,
+      "reduced": false,
+      "source": {
+        "kind": "replay",
+        "name": "six-channel-synthetic.csv",
+        "connected": true,
+        "message": "Воспроизведение: 711 строк, 6 канал(ов), 35.5 с",
+        "playback": {
+          "paused": false,
+          "ended": false,
+          "index": 525,
+          "count": 711,
+          "time": 26.25
+        },
+        "recording_view": null,
+        "reference_view": false,
+        "relative_view": false,
+        "demo": null
+      },
+      "profile": "replay",
+      "cursor": {
+        "session": "d69f3ba5b4634829bc79bb61166f1e39",
+        "sequence": 3
+      }
+    }
+  ],
+  "births": [
+    {
+      "emoji": "🙂",
+      "at": 10107.60000000149,
+      "top": 794
+    },
+    {
+      "emoji": "😊",
+      "at": 10127.10000000149,
+      "top": 794
+    },
+    {
+      "emoji": "🙂",
+      "at": 10127.10000000149,
+      "top": 794
+    },
+    {
+      "emoji": "😊",
+      "at": 10127.10000000149,
+      "top": 794
+    },
+    {
+      "emoji": "🙂",
+      "at": 10127.10000000149,
+      "top": 794
+    },
+    {
+      "emoji": "😊",
+      "at": 10127.10000000149,
+      "top": 794
+    },
+    {
+      "emoji": "⭐",
+      "at": 19873.5,
+      "top": 794
+    },
+    {
+      "emoji": "✨",
+      "at": 19875.39999999851,
+      "top": 794
+    },
+    {
+      "emoji": "⭐",
+      "at": 19875.39999999851,
+      "top": 794
+    },
+    {
+      "emoji": "✨",
+      "at": 19875.39999999851,
+      "top": 794
+    },
+    {
+      "emoji": "⭐",
+      "at": 19875.39999999851,
+      "top": 794
+    },
+    {
+      "emoji": "✨",
+      "at": 19875.5,
+      "top": 794
+    },
+    {
+      "emoji": "❤️",
+      "at": 33009.5,
+      "top": 794
+    },
+    {
+      "emoji": "💖",
+      "at": 33011.89999999851,
+      "top": 794
+    },
+    {
+      "emoji": "❤️",
+      "at": 33011.89999999851,
+      "top": 794
+    },
+    {
+      "emoji": "💖",
+      "at": 33011.89999999851,
+      "top": 794
+    },
+    {
+      "emoji": "❤️",
+      "at": 33011.89999999851,
+      "top": 794
+    },
+    {
+      "emoji": "💖",
+      "at": 33011.89999999851,
+      "top": 794
+    }
+  ],
+  "reduced_frames": [
+    {
+      "session": "d69f3ba5b4634829bc79bb61166f1e39",
+      "sequence": 4,
+      "event": {
+        "sequence": 4,
+        "gesture_id": "300cf1b531b74f1c8a4cdb66564144a9",
+        "at": 63113.312,
+        "effect": "together"
+      },
+      "candidate": "300cf1b531b74f1c8a4cdb66564144a9",
+      "added": 0,
+      "enabled": true,
+      "hidden": false,
+      "reduced": true,
+      "source": {
+        "kind": "replay",
+        "name": "reduced-motion-control.csv",
+        "connected": true,
+        "message": "Воспроизведение: 130 строк, 6 канал(ов), 6.5 с",
+        "playback": {
+          "paused": false,
+          "ended": false,
+          "index": 63,
+          "count": 130,
+          "time": 3.15
+        },
+        "recording_view": null,
+        "reference_view": false,
+        "relative_view": false,
+        "demo": null
+      },
+      "profile": "replay",
+      "cursor": {
+        "session": "d69f3ba5b4634829bc79bb61166f1e39",
+        "sequence": 4
+      }
+    }
+  ],
+  "errors": []
+}

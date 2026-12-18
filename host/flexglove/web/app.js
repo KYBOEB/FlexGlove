@@ -16,7 +16,7 @@
   let recordHand3d = null, lastRecordSample = "";
   const chart = new LaneChart($("#chart"));
   const effects = new GestureEffects($("#gestureEffects"));
-  const EFFECT_NAMES = {none: "Без эффекта", attention: "👆 💡", talk: "✌️ 💬", together: "✊ ✨"};
+  const EFFECT_NAMES = {none: "Без эффекта", attention: "Сердечки ❤️ 💖", talk: "Звёздочки ⭐ ✨", together: "Улыбки 🙂 😊"};
   const effectOptions = selected => Object.entries(EFFECT_NAMES).map(([v, title]) => `<option value="${v}" ${v === (selected || "none") ? "selected" : ""}>${title}</option>`).join("");
   const isJoint = () => S?.pose_version === "joints-v1";
   const isRecordPreview = src => !!(src?.reference_view || src?.relative_view);
@@ -74,6 +74,24 @@
   }
 
   // ---------------- вкладки ----------------
+  // Только геометрия экрана: источник, камера и курсор событий продолжают жить.
+  const panelToggle = $("#handPanelToggle"), handPanel = $("#handPanel");
+  function setHandPanel(collapsed) {
+    if (collapsed && handPanel.contains(document.activeElement)) panelToggle.focus();
+    $("#tab-hand").classList.toggle("panel-collapsed", collapsed);
+    handPanel.inert = collapsed;
+    handPanel.setAttribute("aria-hidden", String(collapsed));
+    panelToggle.setAttribute("aria-expanded", String(!collapsed));
+    panelToggle.textContent = collapsed ? "‹" : "›";
+    panelToggle.title = panelToggle.ariaLabel = collapsed ? "Открыть правую панель" : "Свернуть правую панель";
+  }
+  try { setHandPanel(localStorage.getItem("flexglove.handPanelCollapsed") === "true"); }
+  catch { setHandPanel(false); } // Браузер может запретить локальное хранение.
+  panelToggle.addEventListener("click", () => {
+    const collapsed = panelToggle.getAttribute("aria-expanded") === "true";
+    setHandPanel(collapsed);
+    try { localStorage.setItem("flexglove.handPanelCollapsed", String(collapsed)); } catch {}
+  });
   function showTab() {
     effects.clear();
     const tab = ["#gestures", "#signals", "#settings"].includes(location.hash) ? location.hash.slice(1) : "hand";

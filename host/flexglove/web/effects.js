@@ -1,6 +1,6 @@
 /* События подтверждает сервер. Снимки состояния только продвигают курсор. */
 (function () {
-  const EMOJI = {none: [], attention: ["👆", "💡"], talk: ["✌️", "💬"], together: ["✊", "✨"]};
+  const EMOJI = {none: [], attention: ["❤️", "💖"], talk: ["⭐", "✨"], together: ["🙂", "😊"]};
   class EventCursor {
     reset() { this.session = null; this.sequence = null; this.source = null; }
     constructor() { this.reset(); }
@@ -10,7 +10,10 @@
       const source = JSON.stringify([state.source?.kind, !!state.source?.connected]);
       const baseline = this.session !== gs.session || this.sequence === null || source !== this.source;
       const fresh = !baseline && sequence > this.sequence;
-      this.session = gs.session; this.sequence = sequence; this.source = source;
+      this.session = gs.session;
+      // Запоздалый/повторный снимок не откатывает уже потреблённую последовательность.
+      this.sequence = baseline ? sequence : Math.max(this.sequence, sequence);
+      this.source = source;
       return fresh && state.source?.connected ? event : null;
     }
   }
@@ -39,7 +42,7 @@
         this.host.append(node);
         const remove = () => { clearTimeout(this.particles.get(node)); this.particles.delete(node); node.remove(); };
         node.addEventListener("animationend", remove, {once: true});
-        this.particles.set(node, setTimeout(remove, 1700));
+        this.particles.set(node, setTimeout(remove, 2600));
       }
     }
   }

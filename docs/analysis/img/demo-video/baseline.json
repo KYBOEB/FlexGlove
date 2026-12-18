@@ -1,0 +1,45 @@
+{
+  "frames": 1312,
+  "events": [
+    {
+      "sequence": 1,
+      "gesture_id": "300cf1b531b74f1c8a4cdb66564144a9",
+      "at": 62281.75,
+      "effect": "together"
+    },
+    {
+      "sequence": 2,
+      "gesture_id": "c03d1cd9e41645aca27557b383c0e412",
+      "at": 62295.546,
+      "effect": "talk"
+    },
+    {
+      "sequence": 3,
+      "gesture_id": "18706a2d2cd44066a900eb5d0d59cf3a",
+      "at": 62308.859,
+      "effect": "attention"
+    }
+  ],
+  "effects_enabled": false,
+  "hidden": false,
+  "reduced_motion": false,
+  "particles": 0,
+  "layer": {
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 1366,
+      "height": 768,
+      "top": 0,
+      "right": 1366,
+      "bottom": 768,
+      "left": 0
+    },
+    "z": "18"
+  },
+  "cursor_accepted_sequences": [
+    1,
+    2,
+    3
+  ]
+}
