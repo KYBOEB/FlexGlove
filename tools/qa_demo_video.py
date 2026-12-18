@@ -173,6 +173,15 @@ def main():
             assert len(s['gesture_system']['templates']) == 3
             assert {t['effect'] for t in s['gesture_system']['templates']} == {'attention','talk','together'}
             assert all(t['audio'] is None for t in s['gesture_system']['templates'])
+            # Координаты измерены до коротких эффектов. Обычный locator.click
+            # ждёт несколько тяжёлых WebGL-кадров при проверке стабильности.
+            # Настоящий mouse.click не ждёт их; доставку доказывают click-трассы.
+            controls = page.evaluate('''() => {
+              const stage=document.querySelector('.stage').getBoundingClientRect();
+              const b=document.querySelector('#handPanelToggle').getBoundingClientRect();
+              return {stage:stage.toJSON(),open:[b.x+b.width/2,b.y+b.height/2],
+                closed:[b.x+b.width/2+document.querySelector('#tab-hand').clientWidth-stage.width,b.y+b.height/2]};
+            }''')
             assert page.request.post(preview.URL + '/api/connect', data={
                 'kind':'replay','text':csv,'name':'six-channel-synthetic.csv','loop':False}).ok
             # Три настоящих подтверждения из CSV; candidate и таймер не вызывают эффект.
@@ -189,11 +198,11 @@ def main():
                     print('CSV effect:', effect, flush=True)
                     assert e['profile'] == 'replay' and not e['source'].get('reference_view') and not e['source'].get('relative_view')
                     page.wait_for_timeout(300)
-                    particles = page.locator('.emoji-particle').evaluate_all('''els=>els.map(e=>({
+                    particles = page.evaluate('''() => [...document.querySelectorAll('.emoji-particle')].map(e=>({
                       emoji:e.textContent,rect:e.getBoundingClientRect().toJSON(),
                       opacity:getComputedStyle(e).opacity}))''')
                     assert len(particles) == 6 and all(0 < p['rect']['top'] < 768 and float(p['opacity']) > .5 for p in particles), particles
-                    stage = page.locator('.stage').bounding_box()
+                    stage = controls['stage']
                     page.mouse.move(stage['x']+stage['width']*.45,stage['y']+stage['height']*.5)
                     page.mouse.down()
                     page.mouse.move(stage['x']+stage['width']*.47,stage['y']+stage['height']*.51,steps=2)
@@ -201,7 +210,7 @@ def main():
                     # Снимки и обход всех вершин glTF на Windows CI могут занять
                     # больше времени, чем жизнь частиц. Сам клик проверяем в его
                     # задаче браузера, видимость — на настоящих кадрах после него.
-                    page.locator('#handPanelToggle').click()
+                    page.mouse.click(*controls['open'])
                     click = page.evaluate('window.__panelClicks.at(-1)')
                     assert click['collapsed'] and click['before'] == click['remaining'] == 6, click
                     try:
@@ -217,7 +226,7 @@ def main():
                     # GPU readback задерживает Python и следующий эпизод тоже.
                     # Во время вылета пишется непрерывное видео и реальные кадры
                     # видимости; снимки обеих панелей делает матрица ниже.
-                    page.locator('#handPanelToggle').click()
+                    page.mouse.click(*controls['closed'])
                     page.wait_for_function("document.querySelector('#handPanelToggle').getAttribute('aria-expanded')==='true'",
                                            polling=50)
             assert found == {'attention','talk','together'}, page.evaluate('window.__effectFrames')
