@@ -245,6 +245,23 @@ def table_scroll_state(page, *, reset=False):
     }""", reset)
 
 
+def scroll_existing(page, selector):
+    # Постоянный элемент уже открытой вкладки: проверяем DOM напрямую, без
+    # повторного waitForSelector в utility world, и проверяем результат scroll.
+    return page.evaluate("""selector => {
+      const nodes=document.querySelectorAll(selector);
+      if(nodes.length!==1)throw Error(`Scroll target ${selector}: expected 1 element, got ${nodes.length}`);
+      const e=nodes[0],style=getComputedStyle(e),before=e.getBoundingClientRect();
+      if(!before.width || !before.height || style.visibility!=='visible' || style.display==='none')
+        throw Error(`Scroll target ${selector}: not visible`);
+      e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      const after=e.getBoundingClientRect();
+      if(after.bottom<=0 || after.top>=innerHeight || after.right<=0 || after.left>=innerWidth)
+        throw Error(`Scroll target ${selector}: outside viewport after scroll`);
+      return {before:before.toJSON(),after:after.toJSON(),scroll:[scrollX,scrollY]};
+    }""", selector)
+
+
 def long_values(page):
     # Только текстовые поля браузерной фикстуры, без записи в БД/подключения COM.
     page.evaluate("""() => {
@@ -337,7 +354,7 @@ def main():
                     page.wait_for_timeout(300)
                     print(page.evaluate("({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,scale:visualViewport.scale})"), flush=True)
                 page.locator('.tab[href="#signals"]').click()
-                page.locator('#chBody').scroll_into_view_if_needed()
+                scroll_existing(page, '#chBody')
                 page.wait_for_timeout(500)
                 print(page.evaluate("({y:scrollY,top:document.querySelector('.topbar').getBoundingClientRect().top,table:document.querySelector('#chBody').getBoundingClientRect().toJSON()})"),flush=True)
                 snapshot(page,OUT/'probe-native.png')
@@ -379,7 +396,7 @@ def main():
                                 page.locator('#srcKind [data-kind="serial"]').click()
                             capture(page, rows, f"{tag}-{tab}-{len(rows)}", args.baseline)
                             if tab=='signals':
-                                page.locator('#chBody').scroll_into_view_if_needed()
+                                scroll_existing(page, '#chBody')
                                 capture(page,rows,tag+'-channel-table',args.baseline)
                                 region=page.locator('.table-scroll').first
                                 if not args.baseline and table_scroll_state(page)['overflow']:

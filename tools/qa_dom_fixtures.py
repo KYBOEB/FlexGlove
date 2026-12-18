@@ -3,7 +3,7 @@ import json
 
 from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
-from qa_laptop_layout import dom_fixture, patch_dom, table_scroll_state
+from qa_laptop_layout import dom_fixture, patch_dom, table_scroll_state, scroll_existing
 
 
 def main():
@@ -59,6 +59,29 @@ def main():
             else:
                 raise AssertionError("Отсутствующий регион прокрутки пропущен")
             checks.append("missing_table_scroll_region_fails")
+            page.set_content('<div style="height:2000px"></div><table><tbody id="chBody"><tr><td>ADC</td></tr></tbody></table>')
+            page.evaluate("window.requestAnimationFrame=()=>0")
+            movement=scroll_existing(page, '#chBody')
+            assert movement['before']['top']>page.evaluate('innerHeight')
+            assert movement['scroll'][1]>0 and movement['after']['top']<page.evaluate('innerHeight')
+            checks.append('existing_table_scrolled_into_view_without_raf')
+            for mode,message in [('missing','expected 1 element, got 0'),('hidden','not visible'),
+                                 ('broken','outside viewport after scroll')]:
+                page.set_content('<div style="height:2000px"></div><div id="target" style="height:20px">ADC</div>')
+                page.evaluate("scrollTo(0,0)")
+                if mode=='missing':
+                    page.evaluate("document.querySelector('#target').remove()")
+                elif mode=='hidden':
+                    page.evaluate("document.querySelector('#target').hidden=true")
+                else:
+                    page.evaluate("document.querySelector('#target').scrollIntoView=()=>{}")
+                try:
+                    scroll_existing(page, '#target')
+                except PlaywrightError as error:
+                    assert message in str(error),error
+                else:
+                    raise AssertionError(f'Scroll control did not fail: {mode}')
+                checks.append(f'{mode}_scroll_target_still_fails')
         finally:
             browser.close()
     print(json.dumps(checks), flush=True)
